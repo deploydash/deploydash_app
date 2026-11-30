@@ -88,6 +88,31 @@ void main() {
     expect(harness.analytics.oauthStages, [GitHubOAuthStage.started]);
   });
 
+  testWithSqlite('connect sends the configured OAuth client ID', () async {
+    final harness = pumpOAuthContainer();
+    final notifier = harness.container.read(gitHubIntegrationProvider.notifier);
+    await notifier.connectGitHub();
+
+    final authorizationUrl = Uri.parse(
+      harness.container.read(gitHubIntegrationProvider).authorizationUrl!,
+    );
+    expect(authorizationUrl.host, 'github.com');
+    expect(
+      authorizationUrl.queryParameters,
+      containsPair(
+        'client_id',
+        const String.fromEnvironment(
+          'DEPLOYDASH_GITHUB_CLIENT_ID',
+          defaultValue: 'Ov23liEDOuSfRcglg4Wl',
+        ),
+      ),
+    );
+    expect(
+      authorizationUrl.queryParameters,
+      containsPair('redirect_uri', 'deploydash://callback'),
+    );
+  });
+
   testWithSqlite('browser launch failure emits started then failed', () async {
     final harness = pumpOAuthContainer(openAuthorizationUrlResult: false);
 

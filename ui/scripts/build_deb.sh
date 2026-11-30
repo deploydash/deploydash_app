@@ -30,6 +30,7 @@ PACKAGE_MANAGER_DEPENDS="apturl, ca-certificates"
 DEFAULT_DEPENDS="libgtk-3-0, libstdc++6, ${REQUIRED_RUNTIME_DEPENDS}, ${PACKAGE_MANAGER_DEPENDS}"
 APT_KEY_SOURCE="${APP_DIR}/packaging/linux/deploydash-archive-keyring.asc"
 APT_SOURCE_LIST="${APP_DIR}/packaging/linux/deploydash.sources"
+ENABLE_APT_SOURCE="${DEB_ENABLE_APT_SOURCE:-0}"
 SKIP_BUILD=0
 DART_DEFINES_FILE="${DEPLOYDASH_DART_DEFINES_FILE:-config/dart-defines.local.json}"
 BUILD_NAME="${DEPLOYDASH_BUILD_NAME:-}"
@@ -54,6 +55,7 @@ Environment overrides:
   DEB_PRIORITY
   DEB_ARCHITECTURE
   DEB_DEPENDS
+  DEB_ENABLE_APT_SOURCE (set to 1 for packages with a published signed archive)
 EOF
 }
 
@@ -74,6 +76,11 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ "${ENABLE_APT_SOURCE}" != "0" && "${ENABLE_APT_SOURCE}" != "1" ]]; then
+  echo "DEB_ENABLE_APT_SOURCE must be 0 or 1." >&2
+  exit 1
+fi
 
 require_command() {
   local command_name="$1"
@@ -202,15 +209,17 @@ if [[ "${SKIP_BUILD}" -eq 0 ]]; then
   (
     cd "${APP_DIR}"
     BUILD_ARGS=(build linux --release)
-    mapfile -t RESOLVED_BUILD_ARGS < <(
+    RESOLVED_BUILD_ARGS_OUTPUT="$(
       python3 "${CONTRACTS_SCRIPT}" \
         flutter-build-args \
         --app-dir "${APP_DIR}" \
         --dart-defines-file "${DART_DEFINES_FILE}" \
         --build-name "${BUILD_NAME}" \
         --build-number "${BUILD_NUMBER}" \
-        --default-to-pubspec
-    )
+        --default-to-pubspec \
+        --require-github-oauth
+    )"
+    mapfile -t RESOLVED_BUILD_ARGS <<< "${RESOLVED_BUILD_ARGS_OUTPUT}"
     BUILD_ARGS+=("${RESOLVED_BUILD_ARGS[@]}")
     BUILD_ARGS+=(
       --dart-define=DEPLOYDASH_DISTRIBUTION=deb
@@ -249,6 +258,8 @@ if [[ ! -f "${APT_KEY_SOURCE}" || ! -f "${APT_SOURCE_LIST}" ]]; then
   exit 1
 fi
 
+# Set archive permissions without changing the checkout or the build bundle.
+umask 022
 rm -rf "${PKG_DIR}" "${DEB_PATH}"
 mkdir -p "${PKG_DIR}/DEBIAN"
 mkdir -p "${PKG_DIR}${INSTALL_LIB_DIR}"
@@ -260,6 +271,7 @@ mkdir -p "${PKG_DIR}/usr/share/keyrings"
 mkdir -p "${PKG_DIR}/etc/apt/sources.list.d"
 
 cp -a "${BUNDLE_DIR}/." "${PKG_DIR}${INSTALL_LIB_DIR}/"
+chmod -R u=rwX,go=rX "${PKG_DIR}${INSTALL_LIB_DIR}/"
 
 cat > "${PKG_DIR}${LAUNCHER_PATH}" <<EOF
 #!/usr/bin/env bash
@@ -267,13 +279,13 @@ exec ${INSTALL_LIB_DIR}/${BINARY_NAME} "\$@"
 EOF
 chmod 755 "${PKG_DIR}${LAUNCHER_PATH}"
 
-cp "${TEMPLATE_PATH}" \
+install -m 0644 "${TEMPLATE_PATH}" \
   "${PKG_DIR}/usr/share/applications/${CANONICAL_DESKTOP_FILE_NAME}"
 
 for icon_name in "${APP_ID}" "${PACKAGE_NAME}"; do
-  cp "${ICON_SOURCE}" \
+  install -m 0644 "${ICON_SOURCE}" \
     "${PKG_DIR}/usr/share/icons/hicolor/256x256/apps/${icon_name}.png"
-  cp "${ICON_SOURCE}" \
+  install -m 0644 "${ICON_SOURCE}" \
     "${PKG_DIR}/usr/share/icons/hicolor/512x512/apps/${icon_name}.png"
 done
 
@@ -283,6 +295,9 @@ install -m 0644 \
 install -m 0644 \
   "${APT_SOURCE_LIST}" \
   "${PKG_DIR}/etc/apt/sources.list.d/deploydash.sources"
+if [[ "${ENABLE_APT_SOURCE}" == "1" ]]; then
+  sed -i 's/^Enabled: no$/Enabled: yes/' "${PKG_DIR}/etc/apt/sources.list.d/deploydash.sources"
+fi
 
 INSTALLED_SIZE="$(du -sk "${PKG_DIR}" | awk '{print $1}')"
 DEPENDS="$(compute_dependencies)"

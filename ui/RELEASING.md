@@ -118,11 +118,23 @@ builds the package on an Ubuntu 24.04 runner; installed-package smoke
 in the private QA gate before release publication — see the QA checkout
 note under Validation for where those runners live now.
 
-The package installs the Deploy Dash archive public key and a deb822 source for
-`https://updates.deploydash.com/apt`. `Update now` opens the system package
-manager through `apt:`; the app does not run `sudo`, request an administrator
-password, or install packages silently. Publish signed APT metadata before
-making the corresponding update response available.
+Builds use the local Dart defines file at `config/dart-defines.local.json` or
+the path set in `DEPLOYDASH_DART_DEFINES_FILE`. The file must contain the GitHub
+OAuth client secret. A configured client ID takes precedence over the built-in
+Deploy Dash ID, which is used when the key is omitted. The build checks these
+settings before compiling Flutter. `--skip-build` packages an existing bundle
+with the credentials that were compiled into it.
+
+The package installs the Deploy Dash archive public key and a disabled deb822
+source for `https://updates.deploydash.com/apt`. This lets standalone installs
+use normal APT updates before the Deploy Dash archive is available. Build with
+`DEB_ENABLE_APT_SOURCE=1` after publishing and verifying signed metadata for
+the stable suite. To enable the source on an existing installation after
+publishing, change `Enabled: no` to `Enabled: yes` in
+`/etc/apt/sources.list.d/deploydash.sources`.
+
+`Update now` opens the system package manager through `apt:`. Publish signed
+APT metadata before making the corresponding update response available.
 
 Run this only in CI or on a disposable host. Its cleanup removes any installed
 `deploydash` package.
