@@ -1,5 +1,9 @@
 import importlib
+import os
 import pathlib
+import shutil
+import subprocess
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -14,6 +18,58 @@ from orchestrator.setup_parts.setup_config import parse_setup_config
 
 
 class TestAptLockTimeoutOwner(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("timeout"), "requires the Ubuntu timeout utility")
+    def test_metadata_probe_verifies_base_release_without_changing_system_indexes(self):
+        apt_runtime = importlib.import_module("orchestrator.apt_runtime")
+        command = apt_runtime.ubuntu_metadata_probe_command().replace(
+            ". /etc/os-release", "VERSION_CODENAME=noble"
+        )
+        with tempfile.TemporaryDirectory() as fixture_dir:
+            root = pathlib.Path(fixture_dir)
+            apt = root / "apt-get"
+            apt.write_text(
+                r"""#!/bin/sh
+set -eu
+[ "$1" = -c ]
+grep -Fxq '#clear Acquire::IndexTargets;' "$2"
+grep -Fxq '#clear APT::Update;' "$2"
+for arg do
+    case "$arg" in
+        Dir::State::lists=*) lists=${arg#*=} ;;
+    esac
+done
+[ "$lists" != /var/lib/apt/lists ]
+[ "$QA_APT_RESULT" != failure ] || exit 100
+if [ "$QA_APT_RESULT" = noble ]; then
+    printf '%s\n' 'Origin: Ubuntu' 'Codename: noble' > "$lists/alternate_mirror_InRelease"
+fi
+""",
+                encoding="utf-8",
+            )
+            apt.chmod(0o700)
+            for scenario, status, expected in (
+                ("noble", 0, "APT verified fresh Ubuntu release metadata."),
+                ("empty", 1, "The configured APT sources did not provide metadata"),
+                ("failure", 1, "APT could not retrieve or verify release metadata"),
+            ):
+                with self.subTest(scenario=scenario):
+                    result = subprocess.run(
+                        ["sh", "-c", command],
+                        env={
+                            **os.environ,
+                            "PATH": f"{root}:{os.environ['PATH']}",
+                            "TMPDIR": str(root),
+                            "QA_APT_RESULT": scenario,
+                        },
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        timeout=5,
+                    )
+                    self.assertEqual(result.returncode, status)
+                    self.assertIn(expected, result.stdout)
+                    self.assertEqual(list(root.iterdir()), [apt])
+
     def test_host_apt_commands_cannot_bypass_shared_owner(self):
         """A source-wide guard keeps every host APT command behind one lock policy."""
         source_root = pathlib.Path(__file__).parents[1] / "src/orchestrator"

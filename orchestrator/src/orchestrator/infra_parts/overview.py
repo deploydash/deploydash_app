@@ -1,6 +1,6 @@
 # ruff: noqa: F403, F405
 
-from .. import firewall_ufw
+from .. import apt_runtime, firewall_ufw
 from ._shared import *
 
 
@@ -229,7 +229,11 @@ def _probe_setup_reachability(ctx, host):
         return None, "Host connector does not support shell probes."
 
     probes_json = json.dumps(
-        [{"id": probe["id"], "url": probe["url"]} for probe in _COMPATIBILITY_REACHABILITY_PROBES]
+        [
+            {"id": probe["id"], "url": probe["url"]}
+            for probe in _COMPATIBILITY_REACHABILITY_PROBES
+            if "url" in probe
+        ]
     )
     command = (
         "set +e; "
@@ -277,9 +281,11 @@ def _probe_setup_reachability(ctx, host):
         return None, ctx.command_error_details(output)
 
     parsed = shell_output.parse_key_values(output)
-    reachability = {}
+    reachability = {_UBUNTU_REPOSITORY_PROBE_ID: _probe_ubuntu_package_sources(host)}
     for probe in _COMPATIBILITY_REACHABILITY_PROBES:
         probe_id = probe["id"]
+        if probe_id == _UBUNTU_REPOSITORY_PROBE_ID:
+            continue
         reachability[probe_id] = {
             "passed": parsed.get(f"{probe_id}_passed") == "1",
             "actual": (
@@ -288,6 +294,21 @@ def _probe_setup_reachability(ctx, host):
             ),
         }
     return reachability, None
+
+
+def _probe_ubuntu_package_sources(host):
+    try:
+        result = run_shell_command(
+            host, apt_runtime.ubuntu_metadata_probe_command(), timeout=23, sudo=True
+        )
+    except Exception:
+        return {"passed": False, "actual": "Could not run APT on this server."}
+
+    lines = getattr(result["output"], "stdout_lines", ()) or ()
+    return {
+        "passed": result["ok"],
+        "actual": lines[-1] if lines else "Could not run APT on this server.",
+    }
 
 
 def _probe_existing_admin_account(ctx, host):

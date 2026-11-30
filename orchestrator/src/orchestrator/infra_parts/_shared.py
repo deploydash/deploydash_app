@@ -183,16 +183,17 @@ _COMPATIBILITY_SERVICE_PROBES = (
     },
 )
 
+_UBUNTU_REPOSITORY_PROBE_ID = "ubuntu_package_repository_reachable"
+
 _COMPATIBILITY_REACHABILITY_PROBES = (
     {
-        "id": "ubuntu_package_repository_reachable",
-        "label": "Ubuntu package repository is reachable",
-        "url": "https://archive.ubuntu.com/ubuntu/dists/{codename}/InRelease",
-        "expected": "The server can reach Ubuntu package metadata over HTTPS.",
-        "success_message": "Ubuntu package metadata is reachable.",
+        "id": _UBUNTU_REPOSITORY_PROBE_ID,
+        "label": "Ubuntu package sources are ready",
+        "expected": "APT can verify fresh metadata for this Ubuntu release.",
+        "success_message": "APT verified Ubuntu package metadata.",
         "failure_message": (
-            "The server cannot reach Ubuntu package metadata. Check outbound "
-            "HTTPS, DNS, proxy, or firewall rules before setup."
+            "APT could not verify Ubuntu package metadata. Check the server's "
+            "configured package sources, signing keys, and network access before setup."
         ),
     },
     {

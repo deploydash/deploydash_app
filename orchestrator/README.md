@@ -301,6 +301,9 @@ ownership handoff.
 
 Current behavior:
 
+- server compatibility checks use APT's configured package sources and trust
+  settings to verify fresh Ubuntu release metadata. The bounded check stores
+  metadata in a temporary directory and leaves the system package lists alone.
 - the managed target account is `ubuntu`
 - setup defaults are secure by default:
   - disable password SSH

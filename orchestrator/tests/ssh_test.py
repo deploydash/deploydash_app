@@ -10,6 +10,10 @@ from pyinfra.api.exceptions import ConnectError
 
 from engine import handle_request
 from orchestrator.firewall_ufw import parse_ufw_probe, probe_ufw
+from orchestrator.infra_parts.overview import (
+    _probe_setup_reachability,
+    _probe_ubuntu_package_sources,
+)
 from tests.pyinfra_fact_fixtures import ubuntu_linux_distribution
 
 
@@ -134,7 +138,6 @@ class _CompatibilityProbeHost(_FakeHost):
 
         if "DeployDashCompatibilityCheck" in command:
             probe_ids = [
-                "ubuntu_package_repository_reachable",
                 "docker_package_repository_reachable",
                 "github_releases_reachable",
                 "ghcr_registry_reachable",
@@ -150,6 +153,15 @@ class _CompatibilityProbeHost(_FakeHost):
                 lines.append(f"{probe_id}_actual={probe_data.get('actual', 'No result')}")
             return True, _FakeShellOutput(lines)
 
+        if "#clear Acquire::IndexTargets;" in command:
+            if _sudo is not True:
+                raise AssertionError("The APT check should use the same privileges as setup")
+            probe = self.reachability.get(
+                "ubuntu_package_repository_reachable",
+                {"passed": True, "actual": "APT verified fresh Ubuntu release metadata."},
+            )
+            return probe["passed"], _FakeShellOutput([probe["actual"]])
+
         return True, _FakeShellOutput([])
 
 
@@ -159,6 +171,31 @@ class _FakeSession:
 
     def close(self):
         return {"disconnect_error": None}
+
+
+class AptCompatibilityProbeTest(unittest.TestCase):
+    def test_setup_reachability_reports_a_host_without_working_shell_probes(self):
+        ctx = Mock()
+        self.assertEqual(
+            _probe_setup_reachability(ctx, object()),
+            (None, "Host connector does not support shell probes."),
+        )
+        host = Mock()
+        host.run_shell_command.return_value = (False, None)
+        ctx.command_error_details.return_value = "probe failed"
+        self.assertEqual(_probe_setup_reachability(ctx, host), (None, "probe failed"))
+
+    def test_apt_failure_without_output_and_transport_failure_have_safe_details(self):
+        host = Mock()
+        host.run_shell_command.side_effect = [
+            (False, _FakeShellOutput()),
+            OSError("transport details"),
+        ]
+        for _ in range(2):
+            self.assertEqual(
+                _probe_ubuntu_package_sources(host),
+                {"passed": False, "actual": "Could not run APT on this server."},
+            )
 
 
 class TestSSHConnectivity(unittest.TestCase):
@@ -645,6 +682,10 @@ class TestSSHConnectivity(unittest.TestCase):
         self.assertTrue(checks["arch_x86_64"]["passed"])
         self.assertTrue(checks["docker_absent"]["passed"])
         self.assertTrue(checks["ubuntu_package_repository_reachable"]["passed"])
+        self.assertEqual(
+            checks["ubuntu_package_repository_reachable"]["actual"],
+            "APT verified fresh Ubuntu release metadata.",
+        )
         self.assertTrue(checks["docker_package_repository_reachable"]["passed"])
         self.assertTrue(checks["github_releases_reachable"]["passed"])
         self.assertTrue(checks["ghcr_registry_reachable"]["passed"])
@@ -746,10 +787,14 @@ class TestSSHConnectivity(unittest.TestCase):
     ):
         host = _CompatibilityProbeHost(
             reachability={
+                "ubuntu_package_repository_reachable": {
+                    "passed": False,
+                    "actual": "APT could not retrieve or verify release metadata.",
+                },
                 "docker_package_repository_reachable": {
                     "passed": False,
                     "actual": "TimeoutError: timed out from Docker repository",
-                }
+                },
             }
         )
         mock_create_runtime_session.return_value = _FakeSession(host)
@@ -770,6 +815,7 @@ class TestSSHConnectivity(unittest.TestCase):
         compatibility = result.get("compatibility", {})
         self.assertEqual(compatibility.get("status"), "fail")
         checks = {entry["id"]: entry for entry in compatibility.get("checks", [])}
+        self.assertFalse(checks["ubuntu_package_repository_reachable"]["passed"])
         self.assertFalse(checks["docker_package_repository_reachable"]["passed"])
         self.assertIn(
             "Setup would fail while installing Docker",

@@ -44,6 +44,8 @@ payload = json.loads(report_path.read_text())
 files = payload.get("files", {})
 targets = {
     "src/orchestrator/infra_parts/overview.py": (
+        "_probe_setup_reachability",
+        "_probe_ubuntu_package_sources",
         "_ufw_replacement_check",
         "collect_server_compatibility",
         "get_hardware_specs",
