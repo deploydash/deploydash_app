@@ -5,6 +5,7 @@ import json
 import re
 import struct
 import xml.etree.ElementTree as ET
+from codecs import BOM_UTF16_BE, BOM_UTF16_LE
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
@@ -784,12 +785,20 @@ def flutter_build_args(
     build_name: str | None,
     build_number: str | None,
     default_to_pubspec: bool = False,
+    require_github_oauth: bool = False,
 ) -> list[str]:
     args: list[str] = []
     resolved_dart_defines = resolve_dart_defines_arg(
         app_dir=app_dir,
         dart_defines_file=dart_defines_file,
     )
+    if require_github_oauth:
+        if resolved_dart_defines is None:
+            raise ReleaseContractError(
+                "Set DEPLOYDASH_GITHUB_CLIENT_SECRET in a Dart defines file."
+            )
+        defines_path = app_dir / resolved_dart_defines.removeprefix("--dart-define-from-file=")
+        _validate_github_oauth_defines(defines_path)
     if resolved_dart_defines is not None:
         args.append(resolved_dart_defines)
 
@@ -807,6 +816,58 @@ def flutter_build_args(
         args.append(f"--build-number={resolved_build_number}")
         args.append(f"--dart-define=DEPLOYDASH_RELEASE_BUILD={resolved_build_number}")
     return args
+
+
+def _validate_github_oauth_defines(path: Path) -> None:
+    try:
+        content = path.read_bytes()
+        encoding = "utf-16" if content.startswith((BOM_UTF16_BE, BOM_UTF16_LE)) else "utf-8-sig"
+        text = content.decode(encoding)
+        defines = (
+            json.loads(text)
+            if text.lstrip().startswith(("{", "["))
+            else _github_dotenv_values(text)
+        )
+    except (OSError, ValueError):
+        raise ReleaseContractError("Unable to read GitHub OAuth Dart defines.") from None
+    if not isinstance(defines, dict):
+        raise ReleaseContractError("GitHub OAuth Dart defines must be a JSON object.")
+
+    secret_name = "DEPLOYDASH_GITHUB_CLIENT_SECRET"
+    client_id_name = "DEPLOYDASH_GITHUB_CLIENT_ID"
+    names = [secret_name]
+    if client_id_name in defines:
+        names.append(client_id_name)
+    for name in names:
+        value = defines.get(name)
+        if (
+            not isinstance(value, str)
+            or not value
+            or value != value.strip()
+            or value.startswith("replace_with_your_")
+        ):
+            raise ReleaseContractError(
+                f"Set {name} to the OAuth app value in your Dart defines file."
+            )
+
+
+def _github_dotenv_values(text: str) -> dict[str, str]:
+    # Flutter also supports dotenv inputs. Validate only the OAuth entries,
+    # and pass the original file to Flutter to compile the complete set.
+    entries = re.findall(
+        r"^\s*(DEPLOYDASH_GITHUB_CLIENT_(?:ID|SECRET))[ \t]*=[ \t]*(.*)$",
+        text,
+        flags=re.MULTILINE,
+    )
+    defines: dict[str, str] = {}
+    for key, value in entries:
+        value = value.strip()
+        quoted = re.fullmatch(r"""(["'`])(.*)\1\s*(?:#.*)?""", value)
+        if quoted:
+            defines[key] = quoted[2]
+        else:
+            defines[key] = value.split("#", 1)[0].rstrip()
+    return defines
 
 
 def resolve_dart_defines_arg(

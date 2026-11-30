@@ -248,7 +248,7 @@ class _DeploySettings {
 class GitHubIntegrationNotifier extends Notifier<GitHubIntegrationState> {
   static const _clientId = String.fromEnvironment(
     'DEPLOYDASH_GITHUB_CLIENT_ID',
-    defaultValue: 'Ov23li3hzh5iO3xBe4pt',
+    defaultValue: 'Ov23liEDOuSfRcglg4Wl',
   );
   static const _clientSecret = String.fromEnvironment(
     'DEPLOYDASH_GITHUB_CLIENT_SECRET',

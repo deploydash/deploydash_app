@@ -10,8 +10,8 @@ usage() {
   cat <<'EOF'
 Usage: reinstall_deb.sh [--skip-build]
 
-Removes the currently installed Deploy Dash package if present, rebuilds the
-Debian package, and installs the freshly built .deb.
+Builds the Debian package, removes any currently installed Deploy Dash
+package, and installs the freshly built .deb.
 
 Options:
   --skip-build   Repackage the existing release bundle instead of rebuilding it.
@@ -90,13 +90,6 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-if dpkg-query -W -f='${Status}' "${PACKAGE_NAME}" 2>/dev/null | grep -q "install ok installed"; then
-  echo "Removing installed package: ${PACKAGE_NAME}"
-  sudo apt remove -y "${PACKAGE_NAME}"
-else
-  echo "Package ${PACKAGE_NAME} is not currently installed; skipping removal."
-fi
-
 echo "Building Debian package..."
 bash "${SCRIPT_DIR}/build_deb.sh" "${BUILD_ARGS[@]}"
 
@@ -107,6 +100,13 @@ fi
 
 cp "${DEB_PATH}" "${TEMP_DEB}"
 chmod 0644 "${TEMP_DEB}"
+
+if dpkg-query -W -f='${Status}' "${PACKAGE_NAME}" 2>/dev/null | grep -q "install ok installed"; then
+  echo "Removing installed package: ${PACKAGE_NAME}"
+  sudo apt remove -y "${PACKAGE_NAME}"
+else
+  echo "Package ${PACKAGE_NAME} is not currently installed; skipping removal."
+fi
 
 echo "Installing package from ${DEB_PATH}"
 sudo apt install -y "${TEMP_DEB}"
