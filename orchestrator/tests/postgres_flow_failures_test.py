@@ -512,7 +512,7 @@ class TestPostgresFlowFailurePaths(unittest.TestCase):
         self.assertNotIn("pg_restore", "\n".join(commands))
 
     def test_restore_reports_a_failed_pg_restore(self):
-        """A failed restore command never proceeds to registry insertion."""
+        """A failed restore never makes a second registration call over SSH."""
         host = _RoutingHost(
             rules=[
                 ("SELECT project_slug FROM deploydash.managed_", (True, [])),
@@ -531,7 +531,11 @@ class TestPostgresFlowFailurePaths(unittest.TestCase):
         )
         self.assertEqual(result["code"], "ENGINE_RUNTIME_ERROR")
         self.assertEqual(result["msg"], "PostgreSQL restore failed.")
-        self.assertNotIn("INSERT INTO deploydash.managed_databases", "\n".join(commands))
+        commands_with_insert = [
+            cmd for cmd in commands if "INSERT INTO deploydash.managed_databases" in cmd
+        ]
+        self.assertEqual(len(commands_with_insert), 1)
+        self.assertIn("pg_restore", commands_with_insert[0])
 
     def test_create_database_requires_a_database_name(self):
         """Database creation without a logical name is refused locally."""

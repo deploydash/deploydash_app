@@ -1550,18 +1550,7 @@ class TestPostgresBackupHelpers(PostgresHelpersTestCase):
             "artifact_path": "deploydash/postgres/test/daily-main/sample.dump",
             "destination": {"type": "filesystem", "prefix": "/var/backups/deploydash"},
         }
-        host_outputs = [
-            (True, _FakeOutput()),
-            (
-                True,
-                _FakeOutput(
-                    stdout_lines=[
-                        "restore_target_created=1",
-                        "restore_verified=1",
-                    ],
-                ),
-            ),
-        ]
+        host_outputs = [(True, _FakeOutput()), (True, _FakeOutput())]
         host_commands = []
         psql_calls = []
 
@@ -1575,8 +1564,6 @@ class TestPostgresBackupHelpers(PostgresHelpersTestCase):
             psql_calls.append(sql)
             if "FROM pg_database" in sql:
                 return True, _FakeOutput(stdout_lines=["0"])
-            if sql == "SELECT 1;":
-                return True, _FakeOutput(stdout_lines=["1"])
             return True, _FakeOutput()
 
         ctx = build_test_context(
@@ -1614,107 +1601,39 @@ class TestPostgresBackupHelpers(PostgresHelpersTestCase):
         self.assertEqual(result["database_name"], "restore_target")
         self.assertEqual(result["target_database_name"], "dd_test_restore_target")
 
-        # The install-wal-g command runs first, so the actual restore
-        # command (built inline in run_postgres_project_operation, not
-        # through a mocked helper) is the second captured command. Confirms
-        # the format-version check is actually wired into the real restore
-        # command this operation sends, not just independently correct in
-        # isolation, and that it runs before the destructive createdb/
-        # pg_restore sequence rather than after.
         self.assertEqual(len(host_commands), 2)
         restore_command = host_commands[1]
-        self.assertIn(
-            'MANIFEST_PATH="${ARTIFACT_PATH}.manifest.json"',
-            restore_command,
+        self.assertIn('MANIFEST_PATH="${ARTIFACT_PATH}.manifest.json"', restore_command)
+        self.assertLess(
+            restore_command.index("MANIFEST_PATH="), restore_command.index("CREATE DATABASE")
         )
         self.assertLess(
-            restore_command.index("MANIFEST_PATH="),
-            restore_command.index("createdb -U"),
+            restore_command.index("ALLOW_CONNECTIONS false"),
+            restore_command.index("REVOKE CONNECT"),
+        )
+        self.assertLess(
+            restore_command.index("REVOKE CONNECT"), restore_command.index("ALLOW_CONNECTIONS true")
+        )
+        self.assertLess(
+            restore_command.index("ALLOW_CONNECTIONS true"), restore_command.index("pg_restore")
         )
         self.assertIn("--single-transaction", restore_command)
         self.assertIn("--exit-on-error", restore_command)
         self.assertIn("docker run --rm -i --read-only --cap-drop ALL", restore_command)
-        self.assertEqual(len(psql_calls), 3)
-        self.assertEqual(psql_calls[1], "SELECT 1;")
+        self.assertLess(restore_command.index("pg_restore"), restore_command.index("SELECT 1;"))
+        self.assertLess(restore_command.index("SELECT 1;"), restore_command.index("RENAME TO"))
         self.assertIn(
-            "INSERT INTO deploydash.managed_databases",
-            psql_calls[2],
+            'RENAME TO "dd_test_restore_target"; INSERT INTO deploydash.managed_databases',
+            restore_command,
         )
-        self.assertIn("'dd_test_restore_target'", psql_calls[2])
-        self.assertIn("'test'", psql_calls[2])
-
-    def test_run_project_operation_restore_failure_drops_target_and_surfaces_pg_restore_error(self):
-        restore_payload = {
-            "target_database_name": "dd_test_restore_target",
-            "artifact_path": "deploydash/postgres/test/daily-main/sample.dump",
-            "destination": {"type": "filesystem", "prefix": "/var/backups/deploydash"},
-        }
-        host_outputs = [
-            (True, _FakeOutput()),
-            (
-                False,
-                _FakeOutput(
-                    stdout_lines=["restore_target_created=1"],
-                    stderr_lines=["pg_restore: duplicate key value violates unique constraint"],
-                ),
-            ),
-        ]
-        force_drop_commands = []
-        fake_host = _FakeHost()
-
-        def run_direct_command(command, *_args, **_kwargs):
-            """Record only the cleanup command while allowing ownership preflights."""
-            if "dropdb -U" in command:
-                force_drop_commands.append(command)
-            return True, _FakeOutput()
-
-        fake_host.run_shell_command = run_direct_command
-
-        ctx = build_test_context(
-            error_result=_error_result,
-            emit_event=lambda *_args, **_kwargs: None,
-            emit_shell_output_lines=lambda *_args, **_kwargs: None,
-            command_error_details=lambda output: "; ".join(output.stderr_lines) or None,
-            open_runtime_session=lambda **_kwargs: {
-                "ok": True,
-                "session": _FakeSession(host=fake_host),
-            },
+        self.assertNotIn("ON CONFLICT", restore_command)
+        self.assertTrue(restore_command.endswith("COMMIT;'; STAGE_CREATED=0"))
+        self.assertRegex(
+            restore_command, r"dropdb .+ --force --if-exists deploydash_restore_[0-9a-f]{32} "
         )
-        with patch.multiple(
-            backup_operations,
-            _resolve_backup_restore_payload=lambda *_args, **_kwargs: restore_payload,
-            _postgres_walg_install_command=lambda: "install wal-g",
-            _run_postgres_host_command=lambda *_args, **_kwargs: host_outputs.pop(0),
-            _run_postgres_psql_query_impl=lambda *_args, **_kwargs: (
-                True,
-                _FakeOutput(stdout_lines=["0"]),
-            ),
-            _postgres_output_has_one=lambda _output: False,
-            _ensure_postgres_project_registry=lambda *_args, **_kwargs: None,
-        ):
-            result = engine_postgres_ops.run_postgres_project_operation(
-                ctx,
-                "restore_run_now",
-                ip="198.51.100.8",
-                username="ubuntu",
-                password="secret",
-                raw_data={
-                    "settings": {
-                        "project_slug": "test",
-                        "postgres_version": "17",
-                        "superuser_password": "secret",
-                    },
-                },
-            )
-
-        self.assertEqual(result["status"], "error")
-        self.assertEqual(result["msg"], "PostgreSQL restore failed.")
-        self.assertIn("pg_restore: duplicate key", result["details"])
-        self.assertEqual(len(force_drop_commands), 1)
-        self.assertIn(
-            'dropdb -U "${POSTGRES_USER}" --force --if-exists dd_test_restore_target',
-            force_drop_commands[0],
-        )
+        self.assertNotIn("--if-exists dd_test_restore_target", restore_command)
+        self.assertEqual(len(psql_calls), 1)
+        self.assertIn("FROM pg_database", psql_calls[0])
 
     def _run_restore_failure_case(
         self,
@@ -1723,8 +1642,6 @@ class TestPostgresBackupHelpers(PostgresHelpersTestCase):
         psql_outputs=(),
         resolver_error=None,
         registry_error=None,
-        cleanup_status=True,
-        cleanup_stderr=(),
     ):
         """Why: keeps the restore failure matrix focused on distinct boundaries."""
         restore_payload = {
@@ -1734,17 +1651,10 @@ class TestPostgresBackupHelpers(PostgresHelpersTestCase):
         }
         remaining_host_outputs = list(host_outputs)
         remaining_psql_outputs = list(psql_outputs)
-        force_drop_commands = []
         fake_host = _FakeHost()
 
         def run_direct_command(command, *_args, **_kwargs):
-            """Apply injected cleanup results only to the forced-drop boundary."""
-            if "dropdb -U" in command:
-                force_drop_commands.append(command)
-                return (
-                    cleanup_status,
-                    _FakeOutput(stderr_lines=list(cleanup_stderr)),
-                )
+            self.assertNotIn("dropdb", command, "Cleanup must be in the server restore command.")
             return True, _FakeOutput()
 
         fake_host.run_shell_command = run_direct_command
@@ -1791,7 +1701,7 @@ class TestPostgresBackupHelpers(PostgresHelpersTestCase):
                     },
                 },
             )
-        return result, force_drop_commands
+        return result
 
     def test_restore_preflight_failures_never_drop_an_uncreated_target(self):
         cases = (
@@ -1862,97 +1772,63 @@ class TestPostgresBackupHelpers(PostgresHelpersTestCase):
             with self.subTest(boundary=label):
                 expected_code = case.pop("expected_code")
                 expected_message = case.pop("expected_message")
-                result, drops = self._run_restore_failure_case(**case)
+                result = self._run_restore_failure_case(**case)
                 self.assertEqual(result["status"], "error")
                 self.assertEqual(result["code"], expected_code)
                 self.assertIn(expected_message, result["msg"])
-                self.assertEqual(drops, [])
 
-    def test_restore_verification_and_registry_failures_drop_the_target(self):
-        created = _FakeOutput(stdout_lines=["restore_target_created=1"])
+    def test_restore_reports_server_failure_phase_and_preserves_details(self):
         cases = (
+            ("restore", "pg_restore: duplicate key", "PostgreSQL restore failed."),
+            ("verify", "connection lost", "Could not verify PostgreSQL restore."),
             (
-                "verification command",
-                {
-                    "psql_outputs": (
-                        (True, _FakeOutput(stdout_lines=["0"])),
-                        (False, _FakeOutput(stderr_lines=["connection lost"])),
-                    ),
-                    "expected_message": "Could not verify PostgreSQL restore.",
-                    "expected_details": "connection lost",
-                },
+                "verify",
+                "PostgreSQL did not confirm the restored database is queryable.",
+                "Could not verify PostgreSQL restore.",
             ),
-            (
-                "verification result",
-                {
-                    "psql_outputs": (
-                        (True, _FakeOutput(stdout_lines=["0"])),
-                        (True, _FakeOutput(stdout_lines=["0"])),
-                    ),
-                    "expected_message": "Could not verify PostgreSQL restore.",
-                    "expected_details": "did not confirm",
-                },
-            ),
-            (
-                "registration query",
-                {
-                    "psql_outputs": (
-                        (True, _FakeOutput(stdout_lines=["0"])),
-                        (True, _FakeOutput(stdout_lines=["1"])),
-                        (False, _FakeOutput(stderr_lines=["insert denied"])),
-                    ),
-                    "expected_message": "Could not register restored PostgreSQL database.",
-                    "expected_details": "insert denied",
-                },
-            ),
-            (
-                "registration fallback",
-                {
-                    "psql_outputs": (
-                        (True, _FakeOutput(stdout_lines=["0"])),
-                        (True, _FakeOutput(stdout_lines=["1"])),
-                        (False, _FakeOutput()),
-                    ),
-                    "expected_message": "Could not register restored PostgreSQL database.",
-                    "expected_details": "remote command failed",
-                },
-            ),
+            ("publish", "insert denied", "Could not register restored PostgreSQL database."),
+            ("publish", "", "Could not register restored PostgreSQL database."),
         )
-        for label, case in cases:
-            with self.subTest(boundary=label):
-                expected_message = case.pop("expected_message")
-                expected_details = case.pop("expected_details")
-                result, drops = self._run_restore_failure_case(
-                    host_outputs=((True, _FakeOutput()), (True, created)),
-                    **case,
+        for phase, details, message in cases:
+            with self.subTest(phase=phase, details=details):
+                result = self._run_restore_failure_case(
+                    host_outputs=(
+                        (True, _FakeOutput()),
+                        (
+                            False,
+                            _FakeOutput(
+                                stdout_lines=[f"restore_failure={phase}"],
+                                stderr_lines=[details],
+                            ),
+                        ),
+                    ),
+                    psql_outputs=((True, _FakeOutput(stdout_lines=["0"])),),
                 )
                 self.assertEqual(result["status"], "error")
-                self.assertEqual(result["msg"], expected_message)
-                self.assertIn(expected_details, result["details"])
-                self.assertEqual(len(drops), 1)
+                self.assertEqual(result["msg"], message)
+                self.assertEqual(result["details"], details or "remote command failed")
 
-    def test_restore_reports_when_failed_target_cleanup_also_fails(self):
-        result, drops = self._run_restore_failure_case(
+    def test_restore_reports_when_server_staging_cleanup_also_fails(self):
+        result = self._run_restore_failure_case(
             host_outputs=(
                 (True, _FakeOutput()),
                 (
                     False,
                     _FakeOutput(
-                        stdout_lines=["restore_target_created=1"],
-                        stderr_lines=["pg_restore: corrupt archive"],
+                        stdout_lines=["restore_failure=restore"],
+                        stderr_lines=[
+                            "pg_restore: corrupt archive",
+                            "Cleanup also failed for staging database deploydash_restore_fixture.",
+                        ],
                     ),
                 ),
             ),
             psql_outputs=((True, _FakeOutput(stdout_lines=["0"])),),
-            cleanup_status=False,
-            cleanup_stderr=("database is being accessed",),
         )
 
         self.assertEqual(result["status"], "error")
-        self.assertEqual(len(drops), 1)
         self.assertIn("pg_restore: corrupt archive", result["details"])
         self.assertIn("Cleanup also failed", result["details"])
-        self.assertIn("Stop the app or worker", result["details"])
 
     def test_run_project_operation_import_local_sql_success(self):
         with tempfile.NamedTemporaryFile(suffix=".sql") as handle:

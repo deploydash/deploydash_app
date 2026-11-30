@@ -14,9 +14,8 @@ from ..server_identifiers import POSTGRES_QUERY_ALIAS, POSTGRES_ROLE_COMMENT_PRE
 from .service_configuration import *
 
 
-def _run_postgres_psql_query_impl(
-    ctx, session, config, sql, database="postgres", emit=None, run_as_user=None
-):
+def _postgres_psql_query_shell(sql, database="postgres", run_as_user=None):
+    """Build a container-local query with on-error-stop for remote shell workflows."""
     quoted_database = shlex.quote(database)
     quoted_sql = shlex.quote(sql)
     if run_as_user is None:
@@ -27,11 +26,19 @@ def _run_postgres_psql_query_impl(
         # container socket, with no password sent (#83).
         user_flag = f"-U {shlex.quote(run_as_user)}"
         password_flag = ""
-    command = (
-        _postgres_base_env_prefix(config) + f"docker exec {password_flag}"
+    return (
+        f"docker exec {password_flag}"
         '"${CONTAINER_NAME}" '
         f"psql -v ON_ERROR_STOP=1 {user_flag} "
         f"-d {quoted_database} -tA -c {quoted_sql}"
+    )
+
+
+def _run_postgres_psql_query_impl(
+    ctx, session, config, sql, database="postgres", emit=None, run_as_user=None
+):
+    command = _postgres_base_env_prefix(config) + _postgres_psql_query_shell(
+        sql, database, run_as_user
     )
     status, output = session.host.run_shell_command(
         command,

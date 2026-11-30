@@ -28,13 +28,18 @@ from .project_registry import (
 from .service_configuration import *
 
 
-def _postgres_force_drop_database(ctx, session, config, database_name, emit):
-    """Own forced database deletion so every lifecycle path closes reconnect races."""
-    command = (
-        _postgres_base_env_prefix(config) + 'docker exec -e PGPASSWORD="${POSTGRES_PASSWORD}" '
+def _postgres_force_drop_database_shell(database_name):
+    """Build the exact forced drop used by database lifecycle and restore cleanup."""
+    return (
+        'docker exec -e PGPASSWORD="${POSTGRES_PASSWORD}" '
         '"${CONTAINER_NAME}" dropdb -U "${POSTGRES_USER}" --force --if-exists '
         + shlex.quote(database_name)
     )
+
+
+def _postgres_force_drop_database(ctx, session, config, database_name, emit):
+    """Own forced database deletion so every lifecycle path closes reconnect races."""
+    command = _postgres_base_env_prefix(config) + _postgres_force_drop_database_shell(database_name)
     status, output = session.host.run_shell_command(
         command,
         _timeout=120,

@@ -46,10 +46,7 @@ from ..shell_output import parse_key_values as _parse_key_values
 # ruff: noqa: F403, F405
 from .agent_access import *
 from .backup_support import *
-from .database_lifecycle import (
-    _postgres_drop_database_failure_details,
-    _postgres_force_drop_database,
-)
+from .database_lifecycle import _postgres_force_drop_database_shell
 from .local_import_support import *
 from .project_registry import (
     _ensure_postgres_project_registry,
@@ -58,7 +55,11 @@ from .project_registry import (
 )
 from .service_configuration import *
 
-_RESTORE_TARGET_CREATED_KEY = "restore_target_created"
+_RESTORE_FAILURE_KEY = "restore_failure"
+_RESTORE_FAILURE_MESSAGES = {
+    "verify": "Could not verify PostgreSQL restore.",
+    "publish": "Could not register restored PostgreSQL database.",
+}
 
 
 # Lists one policy's artifacts, treating a missing storage prefix as "no
@@ -105,36 +106,75 @@ def _list_backup_artifacts(ctx, session, backup_payload, remote_base_path, *, em
     )
 
 
-def _postgres_restore_failure_with_cleanup(
-    ctx,
-    session,
-    config,
-    database_name,
-    emit,
-    *,
-    message,
-    details,
-):
-    """Remove a failed restore target so the requested name stays retryable."""
-    cleanup_status, cleanup_output = _postgres_force_drop_database(
-        ctx,
-        session,
-        config,
-        database_name,
-        emit,
-    )
-    if not cleanup_status:
-        cleanup_details = _postgres_drop_database_failure_details(
-            ctx,
-            cleanup_output,
-            database_name,
+def _postgres_restore_command(config, restore_payload):
+    """Restore into a private stage, then rename and register it in one transaction."""
+    restore_id = secrets.token_hex(16)
+    # Project operations address only dd_<project>_* names. A stage must
+    # also stay out of legacy registry backfill if the host stops abruptly.
+    stage_name = f"deploydash_restore_{restore_id}"
+    stage_identifier = _postgres_sql_identifier(stage_name)
+    target_name = restore_payload["target_database_name"]
+    target_identifier = _postgres_sql_identifier(target_name)
+    remote_restore_dir = f"/tmp/deploydash-postgres-restore-{restore_id}.d"
+    remote_dump_path = f"{remote_restore_dir}/restore.dump"
+    publish_sql = (
+        "BEGIN; "
+        f"ALTER DATABASE {stage_identifier} RENAME TO {target_identifier}; "
+        + _postgres_registry_register_database_sql(
+            target_name,
+            config.project_slug,
+            replace=False,
         )
-        details = f"{details} Cleanup also failed: {cleanup_details}"
-    return ctx.error_result(
-        "ENGINE_RUNTIME_ERROR",
-        message,
-        stage="execute_runtime_operation",
-        details=details,
+        + " COMMIT;"
+    )
+    return (
+        _postgres_base_env_prefix(config)
+        + _backup_env_export_block(restore_payload["destination"])
+        + f"ARTIFACT_PATH={shlex.quote(restore_payload['artifact_path'])}; "
+        + f"TMP_DIR={shlex.quote(remote_restore_dir)}; "
+        + 'mkdir -m 700 -- "${TMP_DIR}"; '
+        + "STAGE_CREATED=0; RESTORE_PHASE=restore; "
+        + "cleanup_restore() { "
+        + "result=$?; "
+        + 'if [ "${STAGE_CREATED}" = 1 ]; then '
+        + _postgres_force_drop_database_shell(stage_name)
+        + f" || printf '%s\\n' 'Cleanup also failed for staging database {stage_name}.' >&2; "
+        + "fi; "
+        + 'rm -rf -- "${TMP_DIR}" || true; '
+        + 'if [ "${result}" -ne 0 ]; then '
+        + f"""printf '{_RESTORE_FAILURE_KEY}=%s\\n' "${{RESTORE_PHASE}}"; fi; """
+        + "}; "
+        + """trap cleanup_restore EXIT; trap 'exit 129' HUP; """
+        + """trap 'exit 130' INT; trap 'exit 143' TERM; """
+        + _postgres_backup_restore_format_check_command()
+        + "wal-g st get --no-decompress --no-decrypt "
+        + '"${ARTIFACT_PATH}" '
+        + shlex.quote(remote_dump_path)
+        + "; "
+        + _postgres_psql_query_shell(f"CREATE DATABASE {stage_identifier} ALLOW_CONNECTIONS false;")
+        + "; STAGE_CREATED=1; "
+        + _postgres_psql_query_shell(
+            _postgres_revoke_public_connect_sql(stage_name)
+            + f" ALTER DATABASE {stage_identifier} ALLOW_CONNECTIONS true;"
+        )
+        # The shared import helper has its own EXIT trap for the TOC files.
+        # Run it in a subshell so it cannot replace staging cleanup.
+        + "; ( "
+        + _postgres_local_pg_restore_command(
+            config,
+            database_name=stage_name,
+            remote_path=remote_dump_path,
+            import_role=config.superuser_name,
+            import_password=config.superuser_password,
+            owner_role=config.superuser_name,
+        )
+        + " ); RESTORE_PHASE=verify; verified=$("
+        + _postgres_psql_query_shell("SELECT 1;", database=stage_name)
+        + '); [ "${verified}" = 1 ] || '
+        + "{ echo 'PostgreSQL did not confirm the restored database is queryable.' >&2; exit 1; }; "
+        + "RESTORE_PHASE=publish; "
+        + _postgres_psql_query_shell(publish_sql)
+        + "; STAGE_CREATED=0"
     )
 
 
@@ -721,111 +761,20 @@ def handle_backup_operation(request):
         if registry_error is not None:
             return registry_error
 
-        remote_restore_dir = f"/tmp/deploydash-postgres-restore-{secrets.token_hex(8)}.d"
-        remote_dump_path = f"{remote_restore_dir}/restore.dump"
-        revoke_public_sql = _postgres_revoke_public_connect_sql(
-            restore_payload["target_database_name"],
-        )
-        restore_command = (
-            _postgres_base_env_prefix(postgres_config)
-            + _backup_env_export_block(restore_payload["destination"])
-            + f"TARGET_DB={shlex.quote(restore_payload['target_database_name'])}; "
-            + f"ARTIFACT_PATH={shlex.quote(restore_payload['artifact_path'])}; "
-            + f"TMP_DIR={shlex.quote(remote_restore_dir)}; "
-            + 'install -d -m 700 "${TMP_DIR}"; '
-            + 'cleanup(){ rm -rf "${TMP_DIR}" >/dev/null 2>&1 || true; }; '
-            + "trap cleanup EXIT INT TERM; "
-            + _postgres_backup_restore_format_check_command()
-            + "wal-g st get --no-decompress --no-decrypt "
-            + '"${ARTIFACT_PATH}" '
-            + shlex.quote(remote_dump_path)
-            + "; "
-            + 'docker exec -e PGPASSWORD="${POSTGRES_PASSWORD}" '
-            + '"${CONTAINER_NAME}" '
-            + 'createdb -U "${POSTGRES_USER}" "${TARGET_DB}"; '
-            + "printf 'restore_target_created=1\\n'; "
-            + 'docker exec -e PGPASSWORD="${POSTGRES_PASSWORD}" '
-            + '"${CONTAINER_NAME}" psql -v ON_ERROR_STOP=1 '
-            + '-U "${POSTGRES_USER}" -d postgres -c '
-            + shlex.quote(revoke_public_sql)
-            + "; "
-            + _postgres_local_pg_restore_command(
-                postgres_config,
-                database_name=restore_payload["target_database_name"],
-                remote_path=remote_dump_path,
-                import_role=postgres_config.superuser_name,
-                import_password=postgres_config.superuser_password,
-                owner_role=postgres_config.superuser_name,
-            )
-        )
         restore_status, restore_output = _run_postgres_host_command(
             ctx,
             session,
-            restore_command,
+            _postgres_restore_command(postgres_config, restore_payload),
             emit=emit,
             timeout=1800,
         )
         if not restore_status:
-            restore_details = ctx.command_error_details(restore_output) or "remote command failed"
-            restore_values = _parse_key_values(restore_output)
-            if restore_values.get(_RESTORE_TARGET_CREATED_KEY) == "1":
-                return _postgres_restore_failure_with_cleanup(
-                    ctx,
-                    session,
-                    postgres_config,
-                    restore_payload["target_database_name"],
-                    emit,
-                    message="PostgreSQL restore failed.",
-                    details=restore_details,
-                )
+            failure = _parse_key_values(restore_output).get(_RESTORE_FAILURE_KEY)
             return ctx.error_result(
                 "ENGINE_RUNTIME_ERROR",
-                "PostgreSQL restore failed.",
+                _RESTORE_FAILURE_MESSAGES.get(failure, "PostgreSQL restore failed."),
                 stage="execute_runtime_operation",
-                details=restore_details,
-            )
-
-        verify_status, verify_output = _run_postgres_psql_query_impl(
-            ctx,
-            session,
-            postgres_config,
-            "SELECT 1;",
-            database=restore_payload["target_database_name"],
-            emit=emit,
-        )
-        if not verify_status or not _postgres_output_has_one(verify_output):
-            verify_details = ctx.command_error_details(verify_output)
-            if not verify_details:
-                verify_details = "PostgreSQL did not confirm the restored database is queryable."
-            return _postgres_restore_failure_with_cleanup(
-                ctx,
-                session,
-                postgres_config,
-                restore_payload["target_database_name"],
-                emit,
-                message="Could not verify PostgreSQL restore.",
-                details=verify_details,
-            )
-
-        register_status, register_output = _run_postgres_psql_query_impl(
-            ctx,
-            session,
-            postgres_config,
-            _postgres_registry_register_database_sql(
-                restore_payload["target_database_name"],
-                postgres_config.project_slug,
-            ),
-            emit=emit,
-        )
-        if not register_status:
-            return _postgres_restore_failure_with_cleanup(
-                ctx,
-                session,
-                postgres_config,
-                restore_payload["target_database_name"],
-                emit,
-                message="Could not register restored PostgreSQL database.",
-                details=(ctx.command_error_details(register_output) or "remote command failed"),
+                details=ctx.command_error_details(restore_output) or "remote command failed",
             )
 
         return {

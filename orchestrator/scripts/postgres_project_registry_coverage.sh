@@ -78,12 +78,14 @@ FILE_SYMBOL_TARGETS_JSON='{
     "_postgres_existing_roles_sql",
     "_postgres_ensure_agent_reader_role_sql",
     "_postgres_agent_reader_grants_sql",
+    "_postgres_psql_query_shell",
     "_run_postgres_psql_query_impl"
   ],
   "src/orchestrator/postgres_runtime_parts/service_configuration.py": [
     "_postgres_prefixed_name"
   ],
   "src/orchestrator/postgres_runtime_parts/database_lifecycle.py": [
+    "_postgres_force_drop_database_shell",
     "_postgres_force_drop_database",
     "_postgres_drop_database_failure_details"
   ],
@@ -91,7 +93,7 @@ FILE_SYMBOL_TARGETS_JSON='{
     "_project_list_not_ready_result"
   ],
   "src/orchestrator/postgres_runtime_parts/backup_operations.py": [
-    "_postgres_restore_failure_with_cleanup"
+    "_postgres_restore_command"
   ]
 }'
 

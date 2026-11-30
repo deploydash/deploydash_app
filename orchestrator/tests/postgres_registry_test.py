@@ -3334,10 +3334,7 @@ class TestRestoreRegistersItsDatabase(unittest.TestCase):
     def _restore(self, rules=()):
         """Run a filesystem restore for shop into a new database named restored."""
         host = _RoutingHost(
-            rules=[
-                ("-d dd_shop_restored -tA -c 'SELECT 1;'", (True, ["1"])),
-                *rules,
-            ],
+            rules=rules,
         )
         return _run_operation_with_host(
             "restore_run_now",
@@ -3357,8 +3354,12 @@ class TestRestoreRegistersItsDatabase(unittest.TestCase):
         self.assertEqual(len(inserts), 1)
         self.assertIn(_shell_quoted_blob("dd_shop_restored"), inserts[0])
         self.assertIn(_shell_quoted_blob("shop"), inserts[0])
-        restore_at = next(i for i, c in enumerate(commands) if "pg_restore" in c)
-        self.assertLess(restore_at, commands.index(inserts[0]))
+        self.assertLess(inserts[0].index("pg_restore"), inserts[0].index("INSERT INTO"))
+        self.assertRegex(
+            inserts[0],
+            r'BEGIN; ALTER DATABASE "deploydash_restore_[0-9a-f]{32}" RENAME TO "dd_shop_restored";',
+        )
+        self.assertLess(inserts[0].index("INSERT INTO"), inserts[0].index("COMMIT;"))
 
     def test_restore_revokes_public_database_access_before_loading_data(self):
         """Keep a restored managed database isolated from every cluster login."""
@@ -3366,14 +3367,20 @@ class TestRestoreRegistersItsDatabase(unittest.TestCase):
 
         self.assertEqual(result["status"], "success", result)
         restore_command = next(command for command in commands if "pg_restore" in command)
-        revoke = 'REVOKE CONNECT, TEMP ON DATABASE "dd_shop_restored" FROM PUBLIC;'
-        self.assertIn(revoke, restore_command)
-        self.assertLess(restore_command.index(revoke), restore_command.index("pg_restore"))
+        self.assertRegex(
+            restore_command,
+            r'REVOKE CONNECT, TEMP ON DATABASE "deploydash_restore_[0-9a-f]{32}" FROM PUBLIC;',
+        )
+        self.assertLess(
+            restore_command.index("REVOKE CONNECT"), restore_command.index("pg_restore")
+        )
 
     def test_restore_reports_a_failed_registration(self):
         """A restore whose registration fails is an error, not a silent orphan."""
         result, _commands = self._restore(
-            rules=[("INSERT INTO deploydash.managed_databases", (False, []))],
+            rules=[
+                ("INSERT INTO deploydash.managed_databases", (False, ["restore_failure=publish"]))
+            ],
         )
         self.assertEqual(result["code"], "ENGINE_RUNTIME_ERROR", result)
         self.assertEqual(

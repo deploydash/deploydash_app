@@ -652,8 +652,13 @@ Linux-only shell implementation.
   the user to stop the reconnecting app or worker before retrying
 - PostgreSQL backup restores run in a disposable client with a single
   transaction and fail-fast errors, reject artifact keys outside the calling
-  project's object prefix, verify the new database, register it to the project,
-  and force-drop any failed target so the same name can be retried
+  project's object prefix, and verify the result in a private staging database.
+  PostgreSQL renames the stage and records project ownership in one transaction,
+  so a desktop disconnect cannot publish an unregistered database. The server
+  cleans up the stage when the restore exits with a failure or handled signal.
+  Abrupt termination of the remote shell or the host can leave a private,
+  unregistered `deploydash_restore_*` stage. Its name is outside project
+  inventory and leaves the requested restore name available for retry.
 - `app/exec` runs a one-off non-interactive command inside the managed web app
   container for deployed non-`staticfile` projects and returns streamed output,
   exit code, timeout, cancellation semantics, and a final terminal-result event

@@ -61,15 +61,16 @@ def _postgres_registry_bootstrap_sql(superuser_name):
     )
 
 
-def _postgres_registry_register_database_sql(datname, project_slug):
-    """Build the upsert that records a database's owning project."""
-    return (
+def _postgres_registry_register_database_sql(datname, project_slug, *, replace=True):
+    """Record the owner, or reject an occupied registry name when publishing a restore."""
+    statement = (
         f"INSERT INTO {_REGISTRY_DATABASES_TABLE} (datname, project_slug) "
         f"VALUES ({_postgres_sql_literal(datname)}, "
-        f"{_postgres_sql_literal(project_slug)}) "
-        "ON CONFLICT (datname) DO UPDATE "
-        "SET project_slug = EXCLUDED.project_slug;"
+        f"{_postgres_sql_literal(project_slug)})"
     )
+    if replace:
+        statement += " ON CONFLICT (datname) DO UPDATE SET project_slug = EXCLUDED.project_slug"
+    return statement + ";"
 
 
 def _postgres_registry_unregister_database_sql(datname):
