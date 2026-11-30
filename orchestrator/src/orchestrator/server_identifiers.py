@@ -67,6 +67,7 @@ __all__ = [
     "MANAGED_PREFIX",
     "POSTGRES_EXTENSION_IMAGE_REPOSITORY",
     "POSTGRES_QUERY_ALIAS",
+    "POSTGRES_RESTORE_STAGE_PREFIX",
     "POSTGRES_ROLE_COMMENT_PREFIX",
     "POSTGRES_SUPERUSER",
     "RAILPACK_BUILD_HELPER_NAME",
@@ -322,6 +323,9 @@ SUDOERS_MANAGED_DROPIN_NAME = f"90-{MANAGED_PREFIX}-managed"
 # --- PostgreSQL identities --------------------------------------------------
 
 POSTGRES_SUPERUSER = MANAGED_PREFIX
+
+# Keep temporary restore names outside the dd_<project>_ database namespace.
+POSTGRES_RESTORE_STAGE_PREFIX = f"{MANAGED_PREFIX}_restore_"
 
 # Managed roles carry a namespaced comment; a role without this prefix is
 # somebody else's and is left alone.

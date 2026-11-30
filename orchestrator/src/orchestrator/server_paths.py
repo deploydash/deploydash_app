@@ -67,6 +67,7 @@ __all__ = [
     "LOG_ROOT",
     "MODPROBE_BLACKLIST_FILE",
     "POSTGRES_IMPORT_TEMP_PREFIX",
+    "POSTGRES_RESTORE_TEMP_PREFIX",
     "SETUP_SSHD_BACKUP_PREFIX",
     "SSHD_DROPIN_FILE",
     "STACK_ROOT",
@@ -152,6 +153,7 @@ SUDOERS_MANAGED_DROPIN_FILE = f"/etc/sudoers.d/{server_identifiers.SUDOERS_MANAG
 SETUP_SSHD_BACKUP_PREFIX = f"{STATE_ROOT}/setup-sshd-backup/{_PREFIX}-setup-sshd-"
 SYSTEM_BACKUP_TEMP_PREFIX = f"/tmp/{_PREFIX}-system-backup-"
 POSTGRES_IMPORT_TEMP_PREFIX = f"/tmp/{_PREFIX}-postgres-import-"
+POSTGRES_RESTORE_TEMP_PREFIX = f"/tmp/{_PREFIX}-postgres-restore-"
 
 _HELPER_BIN_DIR = "/usr/local/bin"
 

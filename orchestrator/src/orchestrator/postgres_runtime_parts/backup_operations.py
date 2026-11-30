@@ -1,5 +1,6 @@
 import secrets
 
+from .. import server_identifiers, server_paths
 from ..postgres_backup import (
     backup_env_export_block as _backup_env_export_block,
 )
@@ -111,11 +112,11 @@ def _postgres_restore_command(config, restore_payload):
     restore_id = secrets.token_hex(16)
     # Project operations address only dd_<project>_* names. A stage must
     # also stay out of legacy registry backfill if the host stops abruptly.
-    stage_name = f"deploydash_restore_{restore_id}"
+    stage_name = f"{server_identifiers.POSTGRES_RESTORE_STAGE_PREFIX}{restore_id}"
     stage_identifier = _postgres_sql_identifier(stage_name)
     target_name = restore_payload["target_database_name"]
     target_identifier = _postgres_sql_identifier(target_name)
-    remote_restore_dir = f"/tmp/deploydash-postgres-restore-{restore_id}.d"
+    remote_restore_dir = f"{server_paths.POSTGRES_RESTORE_TEMP_PREFIX}{restore_id}.d"
     remote_dump_path = f"{remote_restore_dir}/restore.dump"
     publish_sql = (
         "BEGIN; "
