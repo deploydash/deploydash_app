@@ -331,6 +331,7 @@ class _NavigationItem extends StatelessWidget {
     return Semantics(
       identifier: '$keyNamespace-nav-${item.id}',
       button: true,
+      enabled: true,
       selected: selected,
       label: item.label,
       child: Material(

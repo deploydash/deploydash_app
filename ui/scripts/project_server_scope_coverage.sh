@@ -45,6 +45,7 @@ anchor_targets = {
         "selected_project_id_notifier",
         "selected_project_provider",
     ),
+    "lib/ui/shell/shell_page.dart": ("project_creation",),
     # These five anchors named lib/main.dart, and none of them had existed
     # there for some time: the navigation actions moved to the shell rail and
     # the password generator to its own service. The gate had therefore been

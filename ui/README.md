@@ -261,6 +261,9 @@ lists gain a filter field once they grow, and the quick actions stay at the top.
 Successful project deletion also routes back to this Home screen so users do not
 accidentally continue inside another project's settings tab.
 
+Creating a project records its name and type under the selected server in
+Advanced activity.
+
 The left rail is now a "where you just were" surface rather than a full project
 list. It contains `Home`, a search field, recent projects grouped by project
 with their recently visited screens nested underneath, a contextual row for the
@@ -438,6 +441,10 @@ bash qa/e2e/runners/run_deb_install_smoke.sh --skip-build
 
 Run this only in CI or on a disposable host: it removes any installed
 `deploydash` package during cleanup.
+
+Linux accessibility checks should verify that AT-SPI exposes Enabled and
+Sensitive on actionable contextual tabs, project rows, and populated form
+dropdowns. Confirm that the same control exposes its activation action.
 
 For release-candidate sign-off, use the two-VM installed-package journey. It is
 implemented by the cross-platform desktop release baseline with Linux AT-SPI

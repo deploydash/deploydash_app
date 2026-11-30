@@ -1,4 +1,4 @@
-import 'dart:ui' show Tristate;
+import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:ui/ui/system/app_actions.dart';
 import 'package:ui/ui/system/app_context_navigation.dart';
@@ -305,6 +305,14 @@ void main() {
       find.byKey(const Key('app-context-navigation-test-context-vertical')),
       findsOneWidget,
     );
+    final verticalTab = tester.getSemantics(
+      find.byKey(const Key('test-context-nav-database')),
+    );
+    expect(verticalTab.flagsCollection.isEnabled, Tristate.isTrue);
+    expect(
+      verticalTab.getSemanticsData().hasAction(SemanticsAction.tap),
+      isTrue,
+    );
     expect(
       tester
           .getSemantics(find.byKey(const Key('test-context-nav-web-app')))
@@ -342,6 +350,14 @@ void main() {
       find.byKey(const Key('app-context-navigation-test-context-horizontal')),
       findsOneWidget,
     );
+    final horizontalTab = tester.getSemantics(
+      find.byKey(const Key('test-context-nav-web-app')),
+    );
+    expect(horizontalTab.flagsCollection.isEnabled, Tristate.isTrue);
+    expect(
+      horizontalTab.getSemanticsData().hasAction(SemanticsAction.tap),
+      isTrue,
+    );
     expect(
       tester
           .getSemantics(find.byKey(const Key('test-context-nav-database')))
@@ -359,6 +375,77 @@ void main() {
     );
     await tester.tap(find.widgetWithText(Tab, 'Web app'));
     expect(selectedIndex, 0);
+  });
+
+  testWidgets('Resources expose enabled only for actionable rows', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      _wrap(
+        Column(
+          children: [
+            AppResourceRow(title: 'Openable project', onTap: () {}),
+            const AppResourceRow(title: 'Read-only status'),
+          ],
+        ),
+      ),
+    );
+
+    final project = tester.getSemantics(find.text('Openable project'));
+    expect(project.flagsCollection.isEnabled, Tristate.isTrue);
+    expect(project.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+
+    final status = tester.getSemantics(find.text('Read-only status'));
+    expect(status.flagsCollection.isEnabled, Tristate.none);
+    expect(status.getSemanticsData().hasAction(SemanticsAction.tap), isFalse);
+  });
+
+  testWidgets('Select fields publish the actual enabled and tap state', (
+    WidgetTester tester,
+  ) async {
+    const options = [DropdownMenuItem(value: 'php', child: Text('PHP'))];
+    const disabledPickerKey = Key('disabled-picker');
+    const emptyPickerKey = Key('empty-picker');
+    const enabledPickerKey = Key('enabled-picker');
+
+    await tester.pumpWidget(
+      _wrap(
+        Column(
+          children: [
+            AppSelectFormField<String>(
+              fieldKey: enabledPickerKey,
+              labelText: 'Runtime',
+              items: options,
+              onChanged: (_) {},
+            ),
+            AppSelectFormField<String>(
+              fieldKey: emptyPickerKey,
+              labelText: 'Empty runtime list',
+              items: const [],
+              onChanged: (_) {},
+            ),
+            const AppSelectFormField<String>(
+              fieldKey: disabledPickerKey,
+              labelText: 'Locked runtime',
+              items: options,
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final enabled = tester.getSemantics(find.byKey(enabledPickerKey));
+    expect(enabled.flagsCollection.isEnabled, Tristate.isTrue);
+    expect(enabled.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+
+    for (final key in [disabledPickerKey, emptyPickerKey]) {
+      final disabled = tester.getSemantics(find.byKey(key));
+      expect(disabled.flagsCollection.isEnabled, Tristate.isFalse);
+      expect(
+        disabled.getSemanticsData().hasAction(SemanticsAction.tap),
+        isFalse,
+      );
+    }
   });
 
   testWidgets('Workspace scaffold adapts navigation and bounds content', (

@@ -486,18 +486,21 @@ class AppSelectFormField<T> extends StatelessWidget {
     return appAccessibilityIdentifierForKeys(
       widgetKey: key,
       fieldKey: fieldKey,
-      child: DropdownButtonFormField<T>(
-        key: fieldKey,
-        initialValue: value,
-        isExpanded: isExpanded,
-        autovalidateMode: autovalidateMode,
-        validator: validator,
-        onChanged: onChanged,
-        decoration: InputDecoration(
-          labelText: labelText,
-          helperText: helperText,
+      child: Semantics(
+        enabled: onChanged != null && items.isNotEmpty,
+        child: DropdownButtonFormField<T>(
+          key: fieldKey,
+          initialValue: value,
+          isExpanded: isExpanded,
+          autovalidateMode: autovalidateMode,
+          validator: validator,
+          onChanged: onChanged,
+          decoration: InputDecoration(
+            labelText: labelText,
+            helperText: helperText,
+          ),
+          items: items,
         ),
-        items: items,
       ),
     );
   }

@@ -1080,6 +1080,14 @@ void main() {
     await _createProject(tester, name: 'Brand New App');
 
     expect(find.text('Created project "Brand New App".'), findsOneWidget);
+    final activity = tester.widget<Text>(
+      find.byKey(const Key('terminal-collapsed-latest-output')),
+    );
+    expect(activity.data, startsWith('[Prod-01 '));
+    expect(
+      activity.data,
+      endsWith('[project] Created "Brand New App" (Web app)'),
+    );
     expect(titles.last, 'Deploy Dash - Project - Web app');
 
     final workspace = tester.widget<ProjectWorkspace>(

@@ -213,6 +213,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     _navigateTo(const DesktopRoute.onboarding());
   }
 
+  // coverage-gate: project_creation
   void _handleCreateProject(CreateProjectRequest request) {
     final targetServerId = ref.read(selectedServerIdProvider);
     if (targetServerId != null &&
@@ -251,7 +252,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     ref
         .read(shellTerminalControllerProvider)
         .writeLine(
-          '[project] Created "${newProject.name}" (${_displayProjectType(newProject.type)}) for ${newProject.primaryDomain}',
+          '[project] Created "${newProject.name}" (${_displayProjectType(newProject.type)})',
           source: 'ui',
           taskType: 'project',
         );
@@ -259,6 +260,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
       SnackBar(content: Text('Created project "${newProject.name}".')),
     );
   }
+  // end coverage-gate
 
   void _handleProjectDeleted(ProjectDeletionOutcome outcome) {
     setState(() {

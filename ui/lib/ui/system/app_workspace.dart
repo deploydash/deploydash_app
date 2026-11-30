@@ -435,6 +435,7 @@ class AppResourceRow extends StatelessWidget {
     return Semantics(
       selected: selected,
       button: onTap != null,
+      enabled: onTap == null ? null : true,
       child: Material(
         color: selected
             ? theme.colorScheme.primaryContainer.withValues(alpha: 0.45)
