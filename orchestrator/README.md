@@ -653,7 +653,9 @@ Linux-only shell implementation.
 - PostgreSQL backup restores run in a disposable client with a single
   transaction and fail-fast errors, reject artifact keys outside the calling
   project's object prefix, and verify the result in a private staging database.
-  PostgreSQL renames the stage and records project ownership in one transaction,
+  SQL evaluated during import sees the stage name in `current_database()`.
+  Functions and constraints that depend on the database name may therefore
+  behave differently during import. PostgreSQL renames the stage and records project ownership in one transaction,
   so a desktop disconnect cannot publish an unregistered database. The server
   cleans up the stage when the restore exits with a failure or handled signal.
   Abrupt termination of the remote shell or the host can leave a private,
