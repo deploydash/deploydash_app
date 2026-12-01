@@ -8,7 +8,7 @@ class LinuxQaRehearsalContractTest(unittest.TestCase):
     def test_candidate_job_is_branch_only_read_only_and_artifact_only(self):
         root = Path(__file__).resolve().parents[2]
         workflow = (root / ".github/workflows/qa-linux-host-preflight.yml").read_text()
-        candidate = workflow.split("\n  candidate:\n", 1)[1]
+        candidate = workflow.split("\n  candidate:\n", 1)[1].split("\n  installed:", 1)[0]
         self.assertIn("  contents: read\n", workflow)
         self.assertNotIn("contents: write", workflow)
         self.assertIn('[[ "$GITHUB_REF_TYPE" == branch ]]', candidate)
@@ -40,6 +40,22 @@ class LinuxQaRehearsalContractTest(unittest.TestCase):
         self.assertIn(
             "default: false", workflow.split("build_candidate:\n", 1)[1].split("build_name:", 1)[0]
         )
-        self.assertIn("if: ${{ !inputs.build_candidate }}", workflow)
-        self.assertIn("if: ${{ inputs.build_candidate }}", workflow)
+        self.assertIn("if: ${{ !inputs.build_candidate && !inputs.installed_rehearsal }}", workflow)
+        self.assertIn("if: ${{ inputs.build_candidate && !inputs.installed_rehearsal }}", workflow)
         self.assertIn("probe_linux_host.sh", workflow)
+
+    def test_installed_rehearsal_verifies_candidate_before_running_one_case(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/qa-linux-host-preflight.yml").read_text()
+        installed = workflow.split("\n  installed:\n", 1)[1]
+        self.assertIn("if: ${{ inputs.installed_rehearsal && !inputs.build_candidate }}", installed)
+        self.assertIn("actions: read", installed)
+        self.assertIn("linux_candidate_handoff.py", installed)
+        self.assertIn('--expected-sha256 "$CANDIDATE_SHA"', installed)
+        self.assertIn('--variant "$QA_VARIANT" --case "$QA_CASE"', installed)
+        self.assertLess(
+            installed.index("linux_candidate_handoff.py"),
+            installed.index("run_linux_full_matrix.sh"),
+        )
+        for forbidden in ("contents: write", "gh release", "dispatches"):
+            self.assertNotIn(forbidden, installed)
