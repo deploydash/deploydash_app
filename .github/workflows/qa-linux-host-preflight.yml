@@ -78,7 +78,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo snap install multipass
+          installed=false
+          for attempt in 1 2 3; do
+            if sudo snap install multipass; then
+              installed=true
+              break
+            fi
+            echo "Multipass installation attempt $attempt failed."
+            if [[ "$attempt" != 3 ]]; then sleep 10; fi
+          done
+          [[ "$installed" == true ]] || { echo 'Multipass installation failed after three attempts.' >&2; exit 1; }
           multipass version
 
       - name: Boot and clean up both QA guests
