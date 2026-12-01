@@ -88,7 +88,16 @@ jobs:
             if [[ "$attempt" != 3 ]]; then sleep 10; fi
           done
           [[ "$installed" == true ]] || { echo 'Multipass installation failed after three attempts.' >&2; exit 1; }
-          multipass version
+          for attempt in {1..24}; do
+            if timeout 5 multipass version; then
+              exit 0
+            fi
+            if [[ "$attempt" != 24 ]]; then sleep 5; fi
+          done
+          echo 'Multipass daemon did not become ready.' >&2
+          sudo systemctl status snap.multipass.multipassd --no-pager || true
+          sudo journalctl -u snap.multipass.multipassd -n 80 --no-pager || true
+          exit 1
 
       - name: Boot and clean up both QA guests
         shell: bash
