@@ -16,6 +16,8 @@ class LinuxQaRehearsalContractTest(unittest.TestCase):
         self.assertIn('test "$(git -C qa-private rev-parse HEAD)" = "$QA_COMMIT"', candidate)
         self.assertEqual(candidate.count("persist-credentials: false"), 2)
         self.assertIn("DEB_ARCHITECTURE: amd64", candidate)
+        self.assertIn("uv python find 3.13", candidate)
+        self.assertIn("ORCHESTRATOR_VENV_PYTHON=", candidate)
         self.assertIn("bash scripts/build_deb.sh", candidate)
         self.assertNotIn("--skip-build", candidate)
         self.assertIn("linux_candidate_handoff.py create", candidate)

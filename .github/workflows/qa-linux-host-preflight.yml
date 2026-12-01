@@ -180,6 +180,14 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v7
 
+      - name: Set the backend bundle Python interpreter
+        shell: bash
+        run: |
+          set -euo pipefail
+          python_path="$(uv python find 3.13)"
+          test -x "$python_path"
+          printf 'ORCHESTRATOR_VENV_PYTHON=%s\n' "$python_path" >> "$GITHUB_ENV"
+
       - name: Install Linux packaging dependencies
         shell: bash
         run: |
