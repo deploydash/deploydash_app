@@ -99,18 +99,33 @@ jobs:
           sudo journalctl -u snap.multipass.multipassd -n 80 --no-pager || true
           exit 1
 
+      - name: Grant runner access to the Multipass socket
+        shell: bash
+        run: |
+          set -euo pipefail
+          socket=/var/snap/multipass/common/multipass_socket
+          [[ -S "$socket" ]] || { echo 'The Multipass socket is missing.' >&2; exit 1; }
+          socket_group="$(stat -c '%G' "$socket")"
+          case "$socket_group" in
+            sudo|adm|admin|wheel) ;;
+            *) echo 'Unexpected Multipass socket group.' >&2; exit 1 ;;
+          esac
+          sudo usermod -a -G "$socket_group" "$(id -un)"
+          printf 'MULTIPASS_RUN_GROUP=%s\n' "$socket_group" >> "$GITHUB_ENV"
+          sg "$socket_group" -c 'timeout 15 multipass list --format json >/dev/null'
+
       - name: Boot and clean up both QA guests
         shell: bash
         env:
           HOST_RELEASE: ${{ matrix.release }}
         run: |
           set -euo pipefail
-          uv run --no-project --python 3.13.14 \
+          sg "$MULTIPASS_RUN_GROUP" -c 'uv run --no-project --python 3.13.14 \
             bash qa/e2e/runners/probe_linux_host.sh \
             --host-ubuntu "$HOST_RELEASE" \
             --desktop-ubuntu 24.04 \
             --managed-ubuntu 24.04 \
-            --report-dir qa/e2e/local/runs/host-preflight
+            --report-dir qa/e2e/local/runs/host-preflight'
 
       - name: Summarize host preflight
         if: always()
