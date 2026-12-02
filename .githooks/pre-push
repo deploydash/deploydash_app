@@ -20,10 +20,19 @@ repo_status=0
 (
   set -e
   cd ui
-  flutter analyze
-  flutter test
+  # Git exports GIT_DIR/GIT_WORK_TREE to hooks, and the flutter tool shells
+  # out to git for SDK version detection: it would read this repo's state
+  # as its own version and break pubspec resolution. Scrub those variables
+  # for the flutter invocations only; the final git diff keeps its env.
+  scrub_git_env() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_PREFIX "$@"; }
+  scrub_git_env flutter analyze
+  scrub_git_env flutter test
   bash scripts/validate_release_scaffolds.sh
-  flutter pub run build_runner build --delete-conflicting-outputs
+  scrub_git_env flutter pub run build_runner build --delete-conflicting-outputs
+  # NOTE: run from the repository root. With the GIT_DIR exported to hooks,
+  # a subdirectory-relative pathspec below ui/ misresolves and reports the
+  # whole tree deleted.
+  cd "${repository_root}"
   git diff --exit-code -- ui || {
     echo "Generated Dart code is out of date: commit the build_runner result and push again." >&2
     exit 1
