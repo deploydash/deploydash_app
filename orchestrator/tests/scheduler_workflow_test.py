@@ -154,7 +154,14 @@ class TestSchedulerWorkflow(unittest.TestCase):
         self.assertEqual(result["enabled"], True)
 
         joined = "\n".join(host.commands)
-        self.assertIn("deploydash_worker_remix-blog_queue-worker", joined)
+        self.assertIn("label=deploydash.project=${PROJECT_SLUG}", joined)
+        self.assertIn("label=deploydash.role=worker", joined)
+        self.assertIn("label=deploydash.worker_id=${WORKER_ID}", joined)
+        self.assertIn('docker exec "${WORKER_CONTAINER}" /bin/sh -c', joined)
+        self.assertNotIn(
+            "docker exec deploydash_worker_remix-blog_queue-worker /bin/sh -c",
+            joined,
+        )
         self.assertIn(
             "/opt/deploydash/state/scheduler/deploydash-remix-blog-queue-worker-health.sh",
             joined,
