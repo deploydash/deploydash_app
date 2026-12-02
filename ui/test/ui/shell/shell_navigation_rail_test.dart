@@ -305,6 +305,146 @@ void main() {
 
     expect(searchFocusNode.hasFocus, isTrue);
   });
+
+  testWidgets('Ctrl+K focuses the rail search with nothing focused', (
+    WidgetTester tester,
+  ) async {
+    // Navigation can leave the focus chain empty; the shortcut must not
+    // depend on a focused descendant (#103).
+    late FocusNode searchFocusNode;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ShellNavigationSearchShortcutScope(
+          child: Builder(
+            builder: (context) {
+              searchFocusNode =
+                  ShellNavigationSearchShortcutScope.maybeFocusNodeOf(context)!;
+              return Focus(
+                focusNode: searchFocusNode,
+                child: const SizedBox(height: 20),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    expect(searchFocusNode.hasFocus, isFalse);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    expect(searchFocusNode.hasFocus, isTrue);
+  });
+
+  testWidgets('Ctrl+K ignores other keys and unmodified K', (
+    WidgetTester tester,
+  ) async {
+    late FocusNode searchFocusNode;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ShellNavigationSearchShortcutScope(
+          child: Builder(
+            builder: (context) {
+              searchFocusNode =
+                  ShellNavigationSearchShortcutScope.maybeFocusNodeOf(context)!;
+              return Focus(
+                focusNode: searchFocusNode,
+                child: const SizedBox(height: 20),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyJ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyJ);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyK);
+    await tester.pump();
+
+    expect(searchFocusNode.hasFocus, isFalse);
+  });
+
+  testWidgets('Ctrl+K stays out while a dialog is open', (
+    WidgetTester tester,
+  ) async {
+    late FocusNode searchFocusNode;
+    late BuildContext shellContext;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ShellNavigationSearchShortcutScope(
+          child: Builder(
+            builder: (context) {
+              shellContext = context;
+              searchFocusNode =
+                  ShellNavigationSearchShortcutScope.maybeFocusNodeOf(context)!;
+              return Focus(
+                focusNode: searchFocusNode,
+                child: const SizedBox(height: 20),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    showDialog<void>(
+      context: shellContext,
+      builder: (dialogContext) => const AlertDialog(title: Text('Blocked')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Blocked'), findsOneWidget);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    expect(searchFocusNode.hasFocus, isFalse);
+  });
+
+  testWidgets('Cmd+K focuses the rail search node', (
+    WidgetTester tester,
+  ) async {
+    late FocusNode searchFocusNode;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ShellNavigationSearchShortcutScope(
+          child: Builder(
+            builder: (context) {
+              searchFocusNode =
+                  ShellNavigationSearchShortcutScope.maybeFocusNodeOf(context)!;
+              return Focus(
+                focusNode: searchFocusNode,
+                child: const SizedBox(height: 20),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump();
+
+    expect(searchFocusNode.hasFocus, isTrue);
+  });
 }
 
 class _NavigationHarness {

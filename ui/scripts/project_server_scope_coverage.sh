@@ -17,6 +17,7 @@ flutter test --coverage \
   test/ui/layout/shell_page_test.dart \
   test/ui/layout/navigation_rail_test.dart \
   test/ui/layout/app_navigation_rail_test.dart \
+  test/ui/shell/shell_navigation_rail_test.dart \
   test/services/agent_access/ \
   --coverage-path "${LCOV_PATH}"
 
@@ -58,6 +59,7 @@ anchor_targets = {
         "open_add_server_mode",
         "open_project",
         "select_server_from_home",
+        "rail_search_shortcut",
     ),
     "lib/services/postgres_service_password.dart": (
         "generate_postgres_service_password",
