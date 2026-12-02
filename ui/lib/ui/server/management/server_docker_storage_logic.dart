@@ -1,5 +1,10 @@
 import 'package:ui/utils/payload_codecs.dart';
 
+/// How many times a status refresh re-reads after scheduler deduplication
+/// before reporting busy. A deduped answer names work already in flight
+/// rather than data, so the section re-reads until a real result lands.
+const int dockerStorageDedupMaxAttempts = 30;
+
 class ServerDockerStorageViewModel {
   const ServerDockerStorageViewModel({
     required this.imagesBytes,

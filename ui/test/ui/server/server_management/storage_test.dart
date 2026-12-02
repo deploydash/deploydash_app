@@ -161,4 +161,110 @@ void main() {
       expect(find.text('Reclaimable now'), findsOneWidget);
     },
   );
+
+  testWidgets('Docker storage settles after a deduplicated status request', (
+    tester,
+  ) async {
+    final sshService = _DedupingDockerStorageSshService(dedupTimes: 2);
+    await _pumpStorageSection(tester, sshService);
+    await _revealDockerStorage(tester);
+
+    expect(find.text('700 MB'), findsOneWidget);
+    expect(sshService.statusCalls, 3);
+    expect(find.textContaining('Duplicate operation'), findsNothing);
+  });
+
+  testWidgets('Docker storage reports when deduplication never settles', (
+    tester,
+  ) async {
+    final sshService = _DedupingDockerStorageSshService(dedupTimes: 1000000);
+    await _pumpStorageSection(tester, sshService);
+    await _revealDockerStorage(tester);
+
+    expect(
+      find.text('Docker storage is busy. Try refreshing again.'),
+      findsOneWidget,
+    );
+    expect(sshService.statusCalls, greaterThan(1));
+  });
+}
+
+Future<void> _pumpStorageSection(
+  WidgetTester tester,
+  DockerStorageSshService sshService,
+) async {
+  final database = AppDatabase.forTesting(NativeDatabase.memory());
+  addTearDown(database.close);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(database),
+        serverConnectionPayloadResolverProvider.overrideWithValue(
+          testServerConnectionPayload,
+        ),
+        sshServiceProvider.overrideWithValue(sshService),
+      ],
+      child: MaterialApp(
+        home: Scaffold(
+          body: ServerManagementView(server: serverWithCredentials),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(find.widgetWithText(Tab, 'Settings'));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _revealDockerStorage(WidgetTester tester) async {
+  final settingsScrollable = find
+      .descendant(
+        of: find.byKey(const Key('server-management-system-tab')),
+        matching: find.byType(Scrollable),
+      )
+      .first;
+  await tester.scrollUntilVisible(
+    find.byKey(const Key('server-management-docker-storage-section')),
+    260,
+    scrollable: settingsScrollable,
+  );
+  await tester.pumpAndSettle();
+}
+
+class _DedupingDockerStorageSshService extends DockerStorageSshService {
+  _DedupingDockerStorageSshService({required this.dedupTimes});
+
+  int dedupTimes;
+
+  @override
+  Future<Map<String, dynamic>> runWorkflowLegacy({
+    required String workflowId,
+    required String operationId,
+    Map<String, dynamic>? connection,
+    Map<String, dynamic>? params,
+    void Function(Map<String, dynamic> event)? onEvent,
+    void Function(int taskId)? onTaskStarted,
+    bool serializePerHost = true,
+  }) async {
+    if (workflowId == 'server' &&
+        operationId == 'docker_storage_status' &&
+        dedupTimes > 0) {
+      dedupTimes -= 1;
+      statusCalls += 1;
+      return const <String, dynamic>{
+        'status': 'success',
+        'code': 'ENGINE_OPERATION_DEDUPED',
+        'msg': 'Duplicate operation request ignored (already queued/running).',
+      };
+    }
+    return super.runWorkflowLegacy(
+      workflowId: workflowId,
+      operationId: operationId,
+      connection: connection,
+      params: params,
+      onEvent: onEvent,
+      onTaskStarted: onTaskStarted,
+      serializePerHost: serializePerHost,
+    );
+  }
 }
