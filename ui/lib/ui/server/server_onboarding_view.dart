@@ -1178,6 +1178,7 @@ class _CredentialsScreen extends StatelessWidget {
               Text(
                 onboardingConnectionErrorHeadline(
                   hostKeyMismatch: hostKeyMismatch,
+                  code: serverState.errorPayload?['code']?.toString(),
                 ),
                 key: const Key('server-check-error-status'),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(

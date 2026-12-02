@@ -24,6 +24,7 @@ class _FakeServerNotifier extends ServerNotifier {
   _FakeServerNotifier({
     this.checkResult,
     this.checkError,
+    this.checkErrorPayload,
     this.setupResult,
     this.setupError,
     this.setupErrorPayload,
@@ -36,6 +37,7 @@ class _FakeServerNotifier extends ServerNotifier {
 
   final Map<String, dynamic>? checkResult;
   final String? checkError;
+  final Map<String, dynamic>? checkErrorPayload;
   // Mutable so a test can fail one setup run and succeed the next, proving
   // the retry carries the next attempt number.
   Map<String, dynamic>? setupResult;
@@ -75,6 +77,7 @@ class _FakeServerNotifier extends ServerNotifier {
       isLoading: false,
       result: checkResult,
       error: checkError,
+      errorPayload: checkErrorPayload,
       taskType: ServerTaskType.verification,
     );
   }
@@ -701,6 +704,38 @@ void main() {
     expect(
       find.byKey(const Key('server-confirmation-back-button')),
       findsOneWidget,
+    );
+  });
+
+  testWidgets('a refused layout names the reason on the connection form', (
+    tester,
+  ) async {
+    final notifier = _FakeServerNotifier(
+      checkError: 'Server check failed.',
+      checkErrorPayload: const <String, dynamic>{
+        'code': 'ENGINE_LAYOUT_TOO_NEW',
+        'stage': 'check_layout_version',
+      },
+    );
+    await _pumpOnboarding(tester, serverNotifier: notifier, firstRun: true);
+
+    await tester.tap(find.byKey(const Key('server-onboarding-start-button')));
+    await tester.pumpAndSettle();
+    await _fillCredentialForm(tester);
+    await tester.tap(find.byKey(const Key('server-check-button')));
+    await tester.pumpAndSettle();
+
+    const reason =
+        'This server was set up by a newer version of Deploy Dash. '
+        'Update Deploy Dash on this computer, then try again.';
+    expect(find.byKey(const Key('server-check-error-status')), findsOneWidget);
+    expect(find.text(reason), findsOneWidget);
+    expect(find.text('Couldn’t connect to this server.'), findsNothing);
+    expect(
+      tester
+          .getSemantics(find.byKey(const Key('server-check-error-status')))
+          .label,
+      contains('newer version of Deploy Dash'),
     );
   });
 

@@ -13,9 +13,16 @@ String onboardingCheckConnectionLabel({required bool isLoading}) {
   return isLoading ? 'Checking connection...' : 'Check connection';
 }
 
-String onboardingConnectionErrorHeadline({required bool hostKeyMismatch}) {
+String onboardingConnectionErrorHeadline({
+  required bool hostKeyMismatch,
+  String? code,
+}) {
   if (hostKeyMismatch) {
     return 'This server looks different than before.';
+  }
+  final codedSummary = _codedFailureSummaries[code];
+  if (codedSummary != null) {
+    return codedSummary;
   }
   return 'Couldn’t connect to this server.';
 }
