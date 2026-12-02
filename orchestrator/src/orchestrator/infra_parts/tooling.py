@@ -1049,16 +1049,33 @@ def _managed_rollback_command(component_id, ledger_record, *, restore_data=False
     quoted_backup = shlex.quote(backup_dir)
     if component_id == "railpack_build_system":
         expected_version = shlex.quote(str(ledger_record.get("previous_version") or ""))
+        helper_path = server_paths.railpack_build_helper()
+        env_path = f"{RAILPACK_STACK_ROOT}/railpack.env"
+        # Snapshots are stored 0600 by backup hygiene while the installed
+        # binary and helper run 0755, so the restore stages to a temp dir,
+        # reinstates executable modes, and verifies there: a bad snapshot
+        # must never destroy the working installation on its way out.
         return (
             "set -eu; "
             f"[ -d {quoted_backup} ] || (echo 'Rollback snapshot is missing.' >&2; exit 1); "
-            f"[ ! -f {quoted_backup}/railpack ] || cp -a {quoted_backup}/railpack /usr/local/bin/railpack; "
+            "RESTORE_TMP=$(mktemp -d /tmp/deploydash-railpack-restore-XXXXXXXX); "
+            "trap 'rm -rf \"$RESTORE_TMP\"' EXIT; "
+            f"[ ! -f {quoted_backup}/railpack ] || cp -a {quoted_backup}/railpack $RESTORE_TMP/railpack; "
             f"[ ! -f {quoted_backup}/{_RAILPACK_HELPER_NAME} ] || "
-            f"cp -a {quoted_backup}/{_RAILPACK_HELPER_NAME} {server_paths.railpack_build_helper()}; "
-            f"[ ! -f {quoted_backup}/railpack.env ] || cp -a {quoted_backup}/railpack.env {shlex.quote(RAILPACK_STACK_ROOT)}/railpack.env; "
+            f"cp -a {quoted_backup}/{_RAILPACK_HELPER_NAME} $RESTORE_TMP/{_RAILPACK_HELPER_NAME}; "
+            f"[ ! -f {quoted_backup}/railpack.env ] || cp -a {quoted_backup}/railpack.env $RESTORE_TMP/railpack.env; "
+            "[ ! -f $RESTORE_TMP/railpack ] || chmod 0755 $RESTORE_TMP/railpack; "
+            f"[ ! -f $RESTORE_TMP/{_RAILPACK_HELPER_NAME} ] || chmod 0755 $RESTORE_TMP/{_RAILPACK_HELPER_NAME}; "
+            f"EXPECTED={expected_version}; "
+            'if [ -n "$EXPECTED" ]; then [ ! -f $RESTORE_TMP/railpack ] || $RESTORE_TMP/railpack --version | grep -F "$EXPECTED" >/dev/null; '
+            "else [ ! -f $RESTORE_TMP/railpack ] || $RESTORE_TMP/railpack --version >/dev/null; fi; "
+            f"[ ! -f $RESTORE_TMP/{_RAILPACK_HELPER_NAME} ] || test -x $RESTORE_TMP/{_RAILPACK_HELPER_NAME}; "
+            "[ ! -f $RESTORE_TMP/railpack ] || cp -a $RESTORE_TMP/railpack /usr/local/bin/railpack; "
+            f"[ ! -f $RESTORE_TMP/{_RAILPACK_HELPER_NAME} ] || cp -a $RESTORE_TMP/{_RAILPACK_HELPER_NAME} {helper_path}; "
+            f"[ ! -f $RESTORE_TMP/railpack.env ] || cp -a $RESTORE_TMP/railpack.env {shlex.quote(env_path)}; "
             "command -v railpack >/dev/null; "
-            f"test -x {server_paths.railpack_build_helper()}; "
-            f"if [ -f {quoted_backup}/railpack.env ]; then test -f {shlex.quote(RAILPACK_STACK_ROOT)}/railpack.env; fi; "
+            f"test -x {helper_path}; "
+            f"if [ -f {quoted_backup}/railpack.env ]; then test -f {shlex.quote(env_path)}; fi; "
             f"EXPECTED={expected_version}; "
             'if [ -n "$EXPECTED" ]; then railpack --version | grep -F "$EXPECTED" >/dev/null; '
             "else railpack --version >/dev/null; fi"
@@ -1314,6 +1331,56 @@ def run_server_tooling_status_operation(
             )
 
 
+def _reconcile_recorded_component_versions(
+    ctx,
+    session,
+    ledger,
+    updated_component_ids,
+    measured_software,
+    *,
+    emit=None,
+):
+    """Replace intended install versions with independently measured ones.
+
+    Returns (ledger, None); components whose measured version matches the
+    recorded one are left alone, so the common case writes nothing extra.
+    A failed reconciliation write is returned as an error: the ledger
+    would otherwise keep describing versions the probe disagrees with.
+    """
+    pending = {}
+    for component_id in updated_component_ids:
+        measured = str((measured_software.get(component_id) or {}).get("current", "")).strip()
+        recorded = str(
+            (ledger.get("components", {}).get(component_id) or {}).get("installed_version", "")
+        ).strip()
+        if measured and measured != recorded:
+            pending[component_id] = measured
+    if not pending:
+        return ledger, None
+    for component_id, measured in pending.items():
+        ledger = record_component_action(
+            ledger,
+            component_id,
+            action="update",
+            status="success",
+            installed_version=measured,
+        )
+    ledger_write_result = _write_remote_software_ledger(
+        ctx,
+        session,
+        ledger,
+        emit=emit,
+    )
+    ledger_write_error = _software_ledger_write_error(
+        ctx,
+        ledger_write_result,
+        "Updated managed software, but could not record the measured versions.",
+    )
+    if ledger_write_error is not None:
+        return ledger, ledger_write_error
+    return ledger, None
+
+
 def run_server_tooling_update_operation(
     ctx,
     ip,
@@ -1400,6 +1467,7 @@ def run_server_tooling_update_operation(
                 for component_id in selected_component_ids
                 if managed_before.get(component_id, {}).get("can_update") is True
             ]
+        updated_component_ids = []
 
         for component_id in selected_component_ids:
             if callable(is_cancelled) and is_cancelled():
@@ -1515,7 +1583,7 @@ def run_server_tooling_update_operation(
                 component_id,
                 action="update",
                 status="success",
-                installed_version=component.get("current", ""),
+                installed_version=component.get("target", ""),
                 previous_version=component.get("current", ""),
                 target_version=component.get("target", ""),
                 backup_dir=backup_dir,
@@ -1535,6 +1603,7 @@ def run_server_tooling_update_operation(
             )
             if ledger_write_error is not None:
                 return ledger_write_error
+            updated_component_ids.append(component_id)
 
             if component_id != "docker_runtime":
                 retention_result = run_shell_command(
@@ -1603,6 +1672,17 @@ def run_server_tooling_update_operation(
                 component.get("can_update") is True
                 for component in status_result["managed_software"].values()
             )
+            reconciled, reconcile_error = _reconcile_recorded_component_versions(
+                ctx,
+                session,
+                ledger,
+                updated_component_ids,
+                status_result["managed_software"],
+                emit=emit,
+            )
+            if reconcile_error is not None:
+                return reconcile_error
+            ledger = reconciled
         return result
     finally:
         close_result = session.close()
@@ -1734,11 +1814,16 @@ def run_server_tooling_rollback_operation(
                 stage="execute_runtime_operation",
                 details=result["details"] or "remote command failed",
             )
+        # previous_version is deliberately preserved: it names the snapshot
+        # contents, which a repeated rollback still verifies against. The
+        # restore command just proved the snapshot version, so it is the
+        # installed version until the tail probe measures otherwise.
         ledger = record_component_action(
             ledger,
             selected_component_id,
             action="rollback",
             status="success",
+            installed_version=str(ledger_record.get("previous_version", "")).strip(),
             rollback_path=rollback_path,
         )
         ledger_write_result = _write_remote_software_ledger(
@@ -1820,6 +1905,17 @@ def run_server_tooling_rollback_operation(
                 component.get("can_update") is True
                 for component in status_result["managed_software"].values()
             )
+            reconciled, reconcile_error = _reconcile_recorded_component_versions(
+                ctx,
+                session,
+                ledger,
+                [selected_component_id],
+                status_result["managed_software"],
+                emit=emit,
+            )
+            if reconcile_error is not None:
+                return reconcile_error
+            ledger = reconciled
         return response
     finally:
         close_result = session.close()
