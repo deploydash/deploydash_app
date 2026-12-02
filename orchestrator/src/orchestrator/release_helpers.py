@@ -1173,6 +1173,15 @@ def validate_windows_release_bundle(build_dir: Path) -> None:
     # DLLs/zlib1.dll at all, so no signing-blocking exclusion is needed.
 
 
+# ELF program-header and dynamic-table tags used by the runpath reader.
+_PT_DYNAMIC = 2
+_DT_NULL = 0
+_DT_STRTAB = 5
+_DT_STRSZ = 6
+_DT_RPATH = 15
+_DT_RUNPATH = 29
+
+
 def _elf_runpaths_from_bytes(data: bytes) -> list[str]:
     """Read DT_RPATH/DT_RUNPATH entries from 64-bit little-endian ELF bytes.
 
@@ -1192,7 +1201,7 @@ def _elf_runpaths_from_bytes(data: bytes) -> list[str]:
             "<IIQQQQQQ", data, field
         )
         segments.append((p_type, p_offset, p_vaddr, p_filesz))
-    dynamic = next((segment for segment in segments if segment[0] == 2), None)
+    dynamic = next((segment for segment in segments if segment[0] == _PT_DYNAMIC), None)
     if dynamic is None:
         return []
     _, dyn_off, _, dyn_size = dynamic
@@ -1201,27 +1210,27 @@ def _elf_runpaths_from_bytes(data: bytes) -> list[str]:
     while offset + 16 <= len(data) and offset < dyn_off + dyn_size:
         tag, value = struct.unpack_from("<qQ", data, offset)
         entries.setdefault(tag, value)
-        if tag == 0:
+        if tag == _DT_NULL:
             break
         offset += 16
-    if 5 not in entries or 6 not in entries:
+    if _DT_STRTAB not in entries or _DT_STRSZ not in entries:
         raise ValueError("dynamic table has no string table")
     strtab = next(
         (
-            segment_offset + (entries[5] - segment_vaddr)
+            segment_offset + (entries[_DT_STRTAB] - segment_vaddr)
             for _, segment_offset, segment_vaddr, segment_size in segments
-            if segment_vaddr <= entries[5] < segment_vaddr + segment_size
+            if segment_vaddr <= entries[_DT_STRTAB] < segment_vaddr + segment_size
         ),
         None,
     )
-    if strtab is None or strtab + entries[6] > len(data):
+    if strtab is None or strtab + entries[_DT_STRSZ] > len(data):
         raise ValueError("string table is outside the mapped segments")
     runpaths = []
-    for tag in (15, 29):
+    for tag in (_DT_RPATH, _DT_RUNPATH):
         if tag not in entries:
             continue
         start = strtab + entries[tag]
-        end = data.index(b"\x00", start, strtab + entries[6])
+        end = data.index(b"\x00", start, strtab + entries[_DT_STRSZ])
         runpaths.append(data[start:end].decode("ascii", errors="replace"))
     return runpaths
 
