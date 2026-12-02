@@ -466,6 +466,7 @@ def _prepare_runtime_operation(
             app_config,
             normalized_exec_command,
             container_name=effective_container_name,
+            timeout_seconds=normalized_exec_timeout_seconds,
         ),
         sqlite_volume_ensure_command=sqlite_volume_ensure_command,
         sqlite_meta_command=sqlite_meta_command,
@@ -557,6 +558,7 @@ def _execute_runtime_plan(ctx: SupportsAppRuntimeOperations, request):
     app_exec_stdout_lines = []
     app_exec_stderr_lines = []
     app_exec_exit_code = None
+    app_exec_timed_out = False
     app_exec_started_at = None
     app_exec_completed_at = None
     app_exec_duration_ms = None
@@ -599,9 +601,15 @@ def _execute_runtime_plan(ctx: SupportsAppRuntimeOperations, request):
                 "app_runtime_action_started",
                 f"{label}: started",
             )
-            command_timeout_seconds = (
-                normalized_exec_timeout_seconds if operation_id == "exec" else 60
-            )
+            if operation_id == "exec":
+                # The remote wrapper enforces the deadline itself and then
+                # kills the container-side tree; the SSH call must outlive
+                # both so the cleanup finishes before the client gives up.
+                command_timeout_seconds = (
+                    normalized_exec_timeout_seconds + _APP_EXEC_SSH_TIMEOUT_BUDGET_SECONDS
+                )
+            else:
+                command_timeout_seconds = 60
             if operation_id == "exec":
                 app_exec_started_at = datetime.now(UTC)
             status, output = session.host.run_shell_command(
@@ -618,6 +626,7 @@ def _execute_runtime_plan(ctx: SupportsAppRuntimeOperations, request):
                     app_exec_exit_code,
                     app_exec_stdout_lines,
                     app_exec_stderr_lines,
+                    app_exec_timed_out,
                 ) = _parse_app_exec_output(output)
                 _emit_app_exec_output_lines(
                     ctx,
@@ -745,6 +754,46 @@ def _execute_runtime_plan(ctx: SupportsAppRuntimeOperations, request):
                         if app_exec_completed_at is not None
                         else None,
                         "duration_ms": app_exec_duration_ms,
+                    },
+                )
+            if operation_id == "exec" and app_exec_timed_out:
+                failure_message = (
+                    "One-off app command timed out after "
+                    f"{normalized_exec_timeout_seconds} seconds."
+                )
+                _emit_app_exec_result_event(
+                    ctx,
+                    emit,
+                    command=normalized_exec_command,
+                    terminal_status="error",
+                    exit_code=app_exec_exit_code,
+                    message=failure_message,
+                    started_at=app_exec_started_at,
+                    completed_at=app_exec_completed_at,
+                    duration_ms=app_exec_duration_ms,
+                )
+                return ctx.error_result(
+                    "ENGINE_RUNTIME_ERROR",
+                    failure_message,
+                    stage="execute_runtime_operation",
+                    details="the command and its child processes were stopped",
+                    extra={
+                        "operation_id": operation_id,
+                        "project_slug": app_config.project_slug,
+                        "action": label,
+                        "command": normalized_exec_command,
+                        "timeout_seconds": normalized_exec_timeout_seconds,
+                        "timed_out": True,
+                        "exit_code": app_exec_exit_code,
+                        "started_at": app_exec_started_at.isoformat()
+                        if app_exec_started_at is not None
+                        else None,
+                        "completed_at": app_exec_completed_at.isoformat()
+                        if app_exec_completed_at is not None
+                        else None,
+                        "duration_ms": app_exec_duration_ms,
+                        "stdout_lines": app_exec_stdout_lines,
+                        "stderr_lines": app_exec_stderr_lines,
                     },
                 )
             if operation_id == "exec" and app_exec_exit_code != 0:
