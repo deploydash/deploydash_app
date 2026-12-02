@@ -1626,6 +1626,141 @@ void main() {
     });
 
     testWidgets(
+      'Password reset keeps remote identities for a prefixed database user',
+      (WidgetTester tester) async {
+        String? clipboardText;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (call.method == 'Clipboard.setData') {
+              final arguments = call.arguments as Map<dynamic, dynamic>;
+              clipboardText = arguments['text'] as String?;
+            }
+            return null;
+          },
+        );
+        addTearDown(() {
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          );
+        });
+        final sshService = OperationOverrideDatabaseWorkflowSshService(
+          projectListResponse: const <String, dynamic>{
+            'status': 'success',
+            'service_status': <String, dynamic>{
+              'configured': true,
+              'running': true,
+            },
+            'databases': <String>['dd_regs_v3_main', 'dd_regs_v3_other'],
+            'users': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'username': 'dd_regs_v3_main_user',
+                'database': 'dd_regs_v3_main',
+                'access_mode': 'read_write',
+              },
+              <String, dynamic>{
+                'username': 'dd_regs_v3_other_user',
+                'database': 'dd_regs_v3_other',
+                'access_mode': 'read_write',
+              },
+            ],
+          },
+          operationResponses: const <String, Map<String, dynamic>>{
+            'project_rotate_password': <String, dynamic>{
+              'status': 'success',
+              'msg': 'Database user password rotated.',
+              'username': 'main_user',
+              'remote_username': 'dd_regs_v3_main_user',
+              'password': 'new-secret',
+            },
+          },
+        );
+
+        await pumpProjectWorkspace(
+          tester,
+          overrides: [
+            selectedProjectProvider.overrideWithValue(selectedProject),
+            selectedServerProvider.overrideWithValue(serverWithDatabaseEnabled),
+            sshServiceProvider.overrideWithValue(sshService),
+          ],
+        );
+
+        await tester.tap(find.widgetWithText(Tab, 'Database'));
+        await tester.pumpAndSettle();
+        await tester.drag(
+          find.byKey(const Key('database-tab-scroll')),
+          const Offset(0, -700),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.widgetWithText(OutlinedButton, 'Reset password').first,
+        );
+        await tester.pumpAndSettle();
+
+        final rotateCall = sshService.callLog.lastWhere(
+          (call) => call['operation_id'] == 'project_rotate_password',
+        );
+        final settings =
+            (rotateCall['params'] as Map<String, dynamic>)['settings']
+                as Map<String, dynamic>;
+        expect(settings['username'], 'main_user');
+        expect(settings['database_name'], 'main');
+
+        await tester.tap(find.widgetWithText(TextButton, 'Close').last);
+        await tester.pumpAndSettle();
+
+        final detailsCard = find.byKey(const Key('database-connection-card'));
+        expect(
+          find.descendant(
+            of: detailsCard,
+            matching: find.text('dd_regs_v3_main'),
+          ),
+          findsWidgets,
+        );
+        expect(
+          find.descendant(
+            of: detailsCard,
+            matching: find.text('dd_regs_v3_main_user'),
+          ),
+          findsWidgets,
+        );
+        expect(
+          find.descendant(of: detailsCard, matching: find.text('main_user')),
+          findsNothing,
+        );
+        tester
+            .widget<OutlinedButton>(
+              find.byKey(const Key('database-copy-connection-button')),
+            )
+            .onPressed!
+            .call();
+        await tester.pump();
+        expect(
+          clipboardText,
+          'postgresql://dd_regs_v3_main_user:new-secret@host.docker.internal:5432/dd_regs_v3_main',
+        );
+
+        expect(find.text('dd_regs_v3_other'), findsWidgets);
+        expect(
+          find.descendant(
+            of: detailsCard,
+            matching: find.text('dd_regs_v3_other_user'),
+          ),
+          findsNothing,
+        );
+        expect(
+          sshService.callLog
+              .where(
+                (call) => call['operation_id'] == 'project_rotate_password',
+              )
+              .length,
+          1,
+        );
+      },
+    );
+
+    testWidgets(
       'Database copy connection is disabled when selected DB has no user',
       (WidgetTester tester) async {
         final sshService = DatabaseWorkflowSshService(
