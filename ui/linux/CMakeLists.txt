@@ -56,14 +56,23 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0)
 
 # --- Python 3.13 Setup via uv ---
+# Managed builds only: a bare find can return the CI toolcache interpreter
+# whose absolute RUNPATH breaks the staged bundle on every install (#117).
 execute_process(
-  COMMAND uv python find 3.13
+  COMMAND uv python install 3.13
+  RESULT_VARIABLE UV_PYTHON_INSTALL_RESULT
+)
+if(NOT UV_PYTHON_INSTALL_RESULT EQUAL 0)
+  message(FATAL_ERROR "uv could not install a managed Python 3.13 interpreter.")
+endif()
+execute_process(
+  COMMAND uv python find --managed-python 3.13
   OUTPUT_VARIABLE PYTHON_INTERPRETER_PATH
   OUTPUT_STRIP_TRAILING_WHITESPACE
 )
 
 if(NOT PYTHON_INTERPRETER_PATH)
-  message(FATAL_ERROR "uv could not find a Python 3.13 interpreter.")
+  message(FATAL_ERROR "uv could not find a managed Python 3.13 interpreter.")
 endif()
 
 # Prefer Python's reported base prefix so virtualenv wrappers don't break
@@ -118,8 +127,12 @@ endif()
 
 set(ENGINE_BACKEND_PREP_SCRIPT "${ENGINE_BACKEND_ROOT}/scripts/prepare_desktop_runtime_bundle.sh")
 set(ENGINE_BACKEND_RUNTIME_BUNDLE_DIR "${ENGINE_BACKEND_ROOT}/runtime_bundle/py")
+# Clean checkouts have no backend venv; hand the uv-resolved interpreter to
+# the bundle step explicitly, mirroring the Windows leg.
 execute_process(
-  COMMAND "${ENGINE_BACKEND_PREP_SCRIPT}"
+  COMMAND "${CMAKE_COMMAND}" -E env
+    "ORCHESTRATOR_VENV_PYTHON=${PYTHON_INTERPRETER_PATH}"
+    "${ENGINE_BACKEND_PREP_SCRIPT}"
   RESULT_VARIABLE ENGINE_BACKEND_PREP_RESULT
   OUTPUT_VARIABLE ENGINE_BACKEND_PREP_OUTPUT
   ERROR_VARIABLE ENGINE_BACKEND_PREP_ERROR

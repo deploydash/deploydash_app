@@ -1173,6 +1173,75 @@ def validate_windows_release_bundle(build_dir: Path) -> None:
     # DLLs/zlib1.dll at all, so no signing-blocking exclusion is needed.
 
 
+def _elf_runpaths_from_bytes(data: bytes) -> list[str]:
+    """Read DT_RPATH/DT_RUNPATH entries from 64-bit little-endian ELF bytes.
+
+    Section headers are optional (stripped binaries keep PT_DYNAMIC, which is
+    what the loader uses), so this follows program headers only.
+    """
+    if len(data) < 64 or data[0:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        raise ValueError("not a 64-bit little-endian ELF file")
+    (phoff,) = struct.unpack_from("<Q", data, 32)
+    (phentsize, phnum) = struct.unpack_from("<HH", data, 54)
+    segments = []
+    for index in range(phnum):
+        field = phoff + index * phentsize
+        if phentsize != 56 or field + 56 > len(data):
+            raise ValueError("truncated program headers")
+        p_type, _, p_offset, p_vaddr, _, p_filesz, _, _ = struct.unpack_from(
+            "<IIQQQQQQ", data, field
+        )
+        segments.append((p_type, p_offset, p_vaddr, p_filesz))
+    dynamic = next((segment for segment in segments if segment[0] == 2), None)
+    if dynamic is None:
+        return []
+    _, dyn_off, _, dyn_size = dynamic
+    entries = {}
+    offset = dyn_off
+    while offset + 16 <= len(data) and offset < dyn_off + dyn_size:
+        tag, value = struct.unpack_from("<qQ", data, offset)
+        entries.setdefault(tag, value)
+        if tag == 0:
+            break
+        offset += 16
+    if 5 not in entries or 6 not in entries:
+        raise ValueError("dynamic table has no string table")
+    strtab = next(
+        (
+            segment_offset + (entries[5] - segment_vaddr)
+            for _, segment_offset, segment_vaddr, segment_size in segments
+            if segment_vaddr <= entries[5] < segment_vaddr + segment_size
+        ),
+        None,
+    )
+    if strtab is None or strtab + entries[6] > len(data):
+        raise ValueError("string table is outside the mapped segments")
+    runpaths = []
+    for tag in (15, 29):
+        if tag not in entries:
+            continue
+        start = strtab + entries[tag]
+        end = data.index(b"\x00", start, strtab + entries[6])
+        runpaths.append(data[start:end].decode("ascii", errors="replace"))
+    return runpaths
+
+
+def read_elf_runpaths(path: Path) -> list[str]:
+    """Read DT_RPATH/DT_RUNPATH entries from a 64-bit little-endian ELF file.
+
+    Anything unparsable fails closed: a staged interpreter that cannot be
+    inspected cannot be trusted to run outside the build host.
+    """
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise ReleaseContractError(f"Cannot verify runpath of staged Linux binary: {path}") from exc
+    try:
+        return _elf_runpaths_from_bytes(data)
+    except (ValueError, struct.error) as exc:
+        raise ReleaseContractError(f"Cannot verify runpath of staged Linux binary: {path}") from exc
+
+
 def validate_linux_release_bundle(build_dir: Path) -> None:
     if not build_dir.exists():
         raise ReleaseContractError(f"Linux release bundle not found: {build_dir}")
@@ -1188,6 +1257,15 @@ def validate_linux_release_bundle(build_dir: Path) -> None:
             "Required runtime artifact missing from Linux bundle: "
             f"{build_dir / 'lib' / 'libpython3.13.so*'}"
         )
+
+    interpreter = build_dir / "python" / "bin" / "python3.13"
+    for runpath in read_elf_runpaths(interpreter):
+        for entry in runpath.split(":"):
+            if entry.startswith("/"):
+                raise ReleaseContractError(
+                    "Staged Linux spawn interpreter carries an absolute runpath "
+                    f"and cannot run outside the build host: {entry} in {interpreter}"
+                )
 
 
 def locate_macos_app_bundle(release_dir: Path) -> Path:
