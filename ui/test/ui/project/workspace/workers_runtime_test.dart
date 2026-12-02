@@ -1294,5 +1294,94 @@ void main() {
       expect(find.text('deploydash_orphan_a'), findsOneWidget);
       expect(find.text('deploydash_orphan_b'), findsOneWidget);
     });
+
+    testWidgets(
+      'Deleting the last worker keeps Apply visible until removal is applied',
+      (WidgetTester tester) async {
+        final database = AppDatabase.forTesting(NativeDatabase.memory());
+        addTearDown(() async {
+          await database.close();
+        });
+        await WorkerInstanceRepository(database).replaceForProject(
+          projectId: selectedProjectWithLiveRuntime.id,
+          rows: [
+            WorkerInstanceRecord(
+              id: 'queue-worker',
+              projectId: selectedProjectWithLiveRuntime.id,
+              name: 'Queue worker',
+              startCommand: 'npm run worker:queue',
+              enabled: true,
+              sortOrder: 0,
+            ),
+          ],
+        );
+
+        final sshService = WorkersWorkflowSshService(
+          projectListResponse: const <String, dynamic>{
+            'status': 'success',
+            'users': <dynamic>[],
+          },
+          statusResponse: const <String, dynamic>{
+            'status': 'success',
+            'workers': {
+              'configured': [
+                {
+                  'id': 'queue-worker',
+                  'runtime': {'state': 'running', 'status': 'Up 5s'},
+                },
+              ],
+              'orphans': <dynamic>[],
+            },
+          },
+          applyResponse: const <String, dynamic>{
+            'status': 'success',
+            'msg': 'Workers applied.',
+            'workers': {'configured': <dynamic>[], 'orphans': <dynamic>[]},
+          },
+        );
+
+        await pumpProjectWorkspace(
+          tester,
+          database: database,
+          overrides: [
+            selectedProjectProvider.overrideWithValue(
+              selectedProjectWithLiveRuntime,
+            ),
+            selectedServerProvider.overrideWithValue(
+              serverWithRuntimeCredentials,
+            ),
+            sshServiceProvider.overrideWithValue(sshService),
+          ],
+        );
+
+        await tester.tap(find.widgetWithText(Tab, 'Workers'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('worker-delete-queue-worker')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('No workers yet'), findsOneWidget);
+        expect(
+          find.byKey(const Key('workers-apply-runtime-button')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const Key('workers-apply-runtime-button')));
+        await tester.pumpAndSettle();
+
+        expect(sshService.applyCalls, 1);
+        final params = sshService.lastApplyParams;
+        expect(params, isNotNull);
+        final workers =
+            (params!['settings'] as Map<String, dynamic>)['workers']
+                as List<dynamic>;
+        expect(workers, isEmpty);
+        expect(
+          find.byKey(const Key('workers-apply-runtime-button')),
+          findsNothing,
+        );
+      },
+    );
   }, skip: !sqliteAvailable);
 }
