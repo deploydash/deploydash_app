@@ -519,6 +519,16 @@ extension _ServicesTabActions on _ServicesTabState {
       return;
     }
 
+    // Captured after the dialog with no await before the engine's own read
+    // below, so this is the server the engine acts on. Everything after the
+    // engine await below uses only these locals: a mid-flight server switch
+    // or unmount cannot retarget the cleanup or throw on widget/ref access.
+    final server = widget.server;
+    final backupRepository = ref.read(backupRepositoryProvider);
+    final projectRepository = ref.read(projectRepositoryProvider);
+    final backupNotifier = ref.read(projectBackupProvider.notifier);
+    final schedulerNotifier = ref.read(projectSchedulerProvider.notifier);
+
     final removed = await _runDatabaseAction(
       operationId: 'service_delete',
       statusAfterSuccess: const ContainerRuntimeStatus.notConfigured(),
@@ -528,11 +538,9 @@ extension _ServicesTabActions on _ServicesTabState {
     if (!removed) {
       return;
     }
-    final serverId = widget.server!.id;
-    final backupRepository = ref.read(backupRepositoryProvider);
-    final projects = await ref
-        .read(projectRepositoryProvider)
-        .listProjects(serverId: serverId);
+    // Sound: removed==true means the engine read the same non-null server.
+    final serverId = server!.id;
+    final projects = await projectRepository.listProjects(serverId: serverId);
     final managedTasks = <({String projectId, String taskId})>[];
     for (final project in projects) {
       final policies = await backupRepository.listPoliciesForScope(
@@ -543,10 +551,7 @@ extension _ServicesTabActions on _ServicesTabState {
         managedTasks.add((projectId: project.id, taskId: policy.managedTaskId));
       }
     }
-    await ref
-        .read(projectBackupProvider.notifier)
-        .deletePoliciesForServer(serverId);
-    final schedulerNotifier = ref.read(projectSchedulerProvider.notifier);
+    await backupNotifier.deletePoliciesForServer(serverId);
     for (final task in managedTasks) {
       await schedulerNotifier.deleteTask(
         projectId: task.projectId,
