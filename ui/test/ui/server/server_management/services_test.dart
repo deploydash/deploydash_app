@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/data/local/project_managed_database_repository.dart';
 import 'package:ui/data/local/project_repository.dart';
+import 'package:ui/data/local/scheduler_task_repository.dart';
 import 'package:ui/providers/backup_provider.dart';
+import 'package:ui/providers/scheduler_task_provider.dart';
 import 'package:ui/services/app_analytics_service.dart';
 import 'package:ui/ui/system/app_forms.dart';
 
@@ -1426,6 +1428,52 @@ void main() {
         status: 'success',
       ),
     );
+    await ProjectRepository(database).createProject(
+      const Project(
+        id: 'project-shop',
+        serverId: 'server-prod-04',
+        name: 'Shop',
+        type: 'app',
+        gitUrl: 'git@github.com:acme/shop.git',
+        primaryDomain: 'shop.example.com',
+      ),
+    );
+    final schedulerRepository = SchedulerTaskRepository(database);
+    for (final task in const <SchedulerTaskRecord>[
+      SchedulerTaskRecord(
+        id: 'backup-pg-daily-main',
+        projectId: 'project-shop',
+        name: 'Backup: Daily main',
+        targetType: 'host',
+        command: 'Managed PostgreSQL backup policy',
+        scheduleType: 'daily_at',
+        sourceType: 'service',
+        managedByService: true,
+        dailyTime: '02:00',
+      ),
+      SchedulerTaskRecord(
+        id: 'backup-pg-daily-other',
+        projectId: 'project-shop',
+        name: 'Backup: Daily other',
+        targetType: 'host',
+        command: 'Managed PostgreSQL backup policy',
+        scheduleType: 'daily_at',
+        sourceType: 'service',
+        managedByService: true,
+        dailyTime: '02:00',
+      ),
+      SchedulerTaskRecord(
+        id: 'my-custom-job',
+        projectId: 'project-shop',
+        name: 'Custom job',
+        targetType: 'web_app',
+        command: 'php -v',
+        scheduleType: 'every_minutes',
+        intervalValue: 5,
+      ),
+    ]) {
+      await schedulerRepository.upsertTask(task);
+    }
     await backupRepository.deletePoliciesForServer(' ');
     final sshService = _FailingServiceSshService();
     addTearDown(sshService.dispose);
@@ -1459,6 +1507,9 @@ void main() {
     await container
         .read(projectBackupProvider.notifier)
         .loadScope(projectId: 'project-shop', serverId: 'server-other');
+    await container
+        .read(projectSchedulerProvider.notifier)
+        .loadProject('project-shop');
     await container
         .read(projectBackupProvider.notifier)
         .deletePoliciesForServer(' ');
@@ -1529,6 +1580,22 @@ void main() {
           .scopeFor(projectId: 'project-shop', serverId: 'server-other')
           .policies,
       hasLength(1),
+    );
+    expect(
+      (await schedulerRepository.listTasksForProject(
+        'project-shop',
+      )).map((task) => task.id),
+      unorderedEquals(['backup-pg-daily-other', 'my-custom-job']),
+      reason:
+          'only the deleted servers managed backup task leaves the schedule',
+    );
+    expect(
+      container
+          .read(projectSchedulerProvider)
+          .tasksForProject('project-shop')
+          .map((task) => task.id),
+      unorderedEquals(['backup-pg-daily-other', 'my-custom-job']),
+      reason: 'the visible built-in schedule row goes with its backup plan',
     );
   });
 

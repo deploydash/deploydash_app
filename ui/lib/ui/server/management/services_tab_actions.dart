@@ -528,9 +528,31 @@ extension _ServicesTabActions on _ServicesTabState {
     if (!removed) {
       return;
     }
+    final serverId = widget.server!.id;
+    final backupRepository = ref.read(backupRepositoryProvider);
+    final projects = await ref
+        .read(projectRepositoryProvider)
+        .listProjects(serverId: serverId);
+    final managedTasks = <({String projectId, String taskId})>[];
+    for (final project in projects) {
+      final policies = await backupRepository.listPoliciesForScope(
+        projectId: project.id,
+        serverId: serverId,
+      );
+      for (final policy in policies) {
+        managedTasks.add((projectId: project.id, taskId: policy.managedTaskId));
+      }
+    }
     await ref
         .read(projectBackupProvider.notifier)
-        .deletePoliciesForServer(widget.server!.id);
+        .deletePoliciesForServer(serverId);
+    final schedulerNotifier = ref.read(projectSchedulerProvider.notifier);
+    for (final task in managedTasks) {
+      await schedulerNotifier.deleteTask(
+        projectId: task.projectId,
+        taskId: task.taskId,
+      );
+    }
   }
   // end coverage-gate
 
