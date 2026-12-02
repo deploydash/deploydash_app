@@ -708,6 +708,7 @@ extension _BackupOperationMethods on _BackupSummaryState {
         'backup_policy_name': policy.name,
         'backup_task_id': policy.managedTaskId,
         'backup_database_name': logicalDatabaseName,
+        'backup_retention_keep_last': policy.retentionKeepLast,
       };
       final report = await _runBackupWorkflow(
         project: project,

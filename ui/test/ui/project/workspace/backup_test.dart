@@ -2526,6 +2526,7 @@ void main() {
           scheduleMode: 'daily_once',
           time1Hhmm: '02:00',
           managedTaskId: 'backup-task-cleanup-confirm',
+          retentionKeepLast: 1,
         ),
       );
       final sshService = DatabaseWorkflowSshService(
@@ -2579,6 +2580,17 @@ void main() {
 
       expect(sshService.countCalls('postgres', 'backup_backlog_report'), 1);
       expect(sshService.countCalls('postgres', 'backup_backlog_cleanup'), 0);
+      final reportSettings =
+          (sshService.callLog.firstWhere(
+                    (call) => call['operation_id'] == 'backup_backlog_report',
+                  )['params']
+                  as Map<String, dynamic>)['settings']
+              as Map<String, dynamic>;
+      expect(
+        reportSettings['backup_retention_keep_last'],
+        1,
+        reason: 'the backlog preview must use the saved retention window',
+      );
       expect(
         find.text(
           '2 artifacts beyond retention (~456 B). '
@@ -2593,6 +2605,17 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(sshService.countCalls('postgres', 'backup_backlog_cleanup'), 1);
+      final cleanupSettings =
+          (sshService.callLog.firstWhere(
+                    (call) => call['operation_id'] == 'backup_backlog_cleanup',
+                  )['params']
+                  as Map<String, dynamic>)['settings']
+              as Map<String, dynamic>;
+      expect(
+        cleanupSettings['backup_retention_keep_last'],
+        1,
+        reason: 'the backlog cleanup must use the saved retention window',
+      );
       // One on open (G-42), one after the cleanup completes.
       expect(sshService.countCalls('postgres', 'backup_artifact_list'), 2);
       expect(find.text('Deleted 2 old backups.'), findsOneWidget);
