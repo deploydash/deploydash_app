@@ -348,6 +348,100 @@ void main() {
     expect(find.byType(DatabaseUnlockGate), findsOneWidget);
   });
 
+  testWidgets('main re-applies the window minimum after showing', (
+    WidgetTester tester,
+  ) async {
+    // Pre-show geometry hints do not survive to the mapped window on some
+    // X11 window managers, so the minimum must also land on the live window
+    // (#116).
+    final originalPlatform = YaruWindowPlatform.instance;
+    final analyticsService = FakeAnalyticsService();
+    final appDataDir = Directory.systemTemp.createTempSync(
+      'deploydash-main-minimum-test-',
+    );
+    debugOverrideAppDataDirectoryResolver(() async => appDataDir);
+    final windowCalls = <MethodCall>[];
+
+    YaruWindowPlatform.instance = _FakeYaruWindowPlatform();
+    debugOverrideAppAnalyticsService(analyticsService);
+    app.debugOverrideDeployDashDataDirPublisher(() async {});
+    app.debugOverrideAnalyticsEnabled(true);
+    const screenRetrieverChannel = MethodChannel(
+      'dev.leanflutter.plugins/screen_retriever',
+    );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(screenRetrieverChannel, (call) async {
+          final display = <String, Object?>{
+            'id': 'primary',
+            'size': <String, double>{'width': 1920, 'height': 1080},
+            'visiblePosition': <String, double>{'dx': 0, 'dy': 0},
+            'visibleSize': <String, double>{'width': 1920, 'height': 1040},
+            'scaleFactor': 1.0,
+          };
+          if (call.method == 'getAllDisplays') {
+            return <String, Object?>{
+              'displays': <Map<String, Object?>>[display],
+            };
+          }
+          if (call.method == 'getCursorScreenPoint') {
+            return <String, double>{'dx': 960, 'dy': 540};
+          }
+          return display;
+        });
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(windowManagerChannel, (call) async {
+          windowCalls.add(call);
+          switch (call.method) {
+            case 'isFullScreen':
+            case 'isMaximized':
+            case 'isMinimized':
+              return false;
+            case 'getBounds':
+              return <String, double>{
+                'x': 0,
+                'y': 0,
+                'width': 1200,
+                'height': 800,
+              };
+          }
+          return null;
+        });
+    addTearDown(() async {
+      YaruWindowPlatform.instance = originalPlatform;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(windowManagerChannel, null);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(screenRetrieverChannel, null);
+      debugOverrideAppAnalyticsService(null);
+      app.debugOverrideDeployDashDataDirPublisher(null);
+      app.debugOverrideAnalyticsEnabled(null);
+      debugResetAppDataDirectoryTestState();
+      if (await appDataDir.exists()) {
+        await appDataDir.delete(recursive: true);
+      }
+    });
+
+    await app.main();
+    await tester.pump();
+    // The window-ready chain is unawaited by design; drain real async so the
+    // mocked channel observes show and the post-show minimum.
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await tester.pump();
+
+    final showIndex = windowCalls.indexWhere((call) => call.method == 'show');
+    expect(showIndex, isNot(-1));
+    final postShowMinimums = windowCalls
+        .skip(showIndex + 1)
+        .where((call) => call.method == 'setMinimumSize')
+        .toList();
+    expect(postShowMinimums, hasLength(1));
+    final arguments = postShowMinimums.single.arguments as Map;
+    expect(arguments['width'], 800);
+    expect(arguments['height'], 600);
+  });
+
   testWidgets('main keeps analytics dark outside release builds', (
     WidgetTester tester,
   ) async {
