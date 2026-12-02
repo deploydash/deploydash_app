@@ -187,6 +187,29 @@ class ProjectNetworkTrustRepository {
     });
   }
 
+  /// Removes one project from one group, deleting the group when fewer than
+  /// two members remain.
+  ///
+  /// One transaction, like [removeProjectFromGroups]. Unknown groups, guests,
+  /// and blank ids are no-ops.
+  Future<void> removeProjectFromGroup({
+    required String groupId,
+    required String projectId,
+  }) async {
+    final normalizedGroupId = groupId.trim();
+    final normalizedProjectId = projectId.trim();
+    if (normalizedGroupId.isEmpty || normalizedProjectId.isEmpty) {
+      return;
+    }
+    await _database.transaction(() async {
+      await (_database.delete(_database.projectNetworkGroupMembers)
+            ..where((table) => table.groupId.equals(normalizedGroupId))
+            ..where((table) => table.projectId.equals(normalizedProjectId)))
+          .go();
+      await _deleteGroupsWithFewerThanTwoMembers({normalizedGroupId});
+    });
+  }
+
   Future<List<ProjectNetworkGroupRecord>> _listGroupsByIds(
     Set<String> groupIds,
   ) async {

@@ -756,6 +756,775 @@ void main() {
       );
     });
 
+    testWidgets('Linked projects card links a same-server peer', (
+      WidgetTester tester,
+    ) async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(() async => database.close());
+      final server = serverWithDatabaseEnabled;
+      final ownerProject = projectFixture(
+        id: 'project-owner-link-flow',
+        name: 'Owner project',
+        serverId: server.id,
+        primaryDomain: 'owner-link.example.com',
+      );
+      final peerProject = projectFixture(
+        id: 'project-peer-link-flow',
+        name: 'Peer project',
+        serverId: server.id,
+        primaryDomain: 'peer-link.example.com',
+      );
+      final projectRepository = ProjectRepository(database);
+      await projectRepository.createProject(
+        projectRecord(ownerProject, serverId: server.id, isActive: true),
+      );
+      await projectRepository.createProject(
+        projectRecord(peerProject, serverId: server.id),
+      );
+      final sshService = SharingDatabaseWorkflowSshService(
+        postgresProjectListBySlug: const {
+          'owner-project': {
+            'status': 'success',
+            'service_status': {'configured': true, 'running': true},
+            'databases': ['owner_db'],
+            'users': <dynamic>[],
+          },
+        },
+      );
+
+      await pumpProjectWorkspace(
+        tester,
+        database: database,
+        overrides: [
+          projectListProvider.overrideWith(
+            () => StaticProjectListNotifier([ownerProject, peerProject]),
+          ),
+          selectedProjectProvider.overrideWithValue(ownerProject),
+          selectedServerProvider.overrideWithValue(server),
+          sshServiceProvider.overrideWithValue(sshService),
+        ],
+      );
+
+      await tester.tap(find.widgetWithText(Tab, 'Database'));
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const Key('database-tab-scroll')),
+        const Offset(0, -1200),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const Key('database-sharing-link-project-button')),
+      );
+      await tester.pumpAndSettle();
+      final engineCallsBeforeLink = sshService.callLog.length;
+      expect(find.text('Link a project'), findsOneWidget);
+      expect(find.text('Peer project'), findsNothing);
+      await tester.tap(
+        find.byKey(const Key('database-link-project-peer-dropdown')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Peer project').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Owner project ↔ Peer project'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const Key('database-link-project-confirm-button')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Linked with Peer project.'), findsOneWidget);
+      expect(find.text('Linked with Peer project'), findsOneWidget);
+      // Linking is local-only: no engine call, so stored database
+      // credentials cannot change as a side effect.
+      expect(sshService.callLog.length, engineCallsBeforeLink);
+      final groups = await ProjectNetworkTrustRepository(
+        database,
+      ).listGroupsForProject(ownerProject.id);
+      expect(groups, hasLength(1));
+      expect(
+        groups.single.memberProjectIds,
+        containsAll([ownerProject.id, peerProject.id]),
+      );
+    });
+
+    testWidgets('Link dialog lists only other same-server projects', (
+      WidgetTester tester,
+    ) async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(() async => database.close());
+      final server = serverWithDatabaseEnabled;
+      final ownerProject = projectFixture(
+        id: 'project-owner-link-eligibility',
+        name: 'Owner project',
+        serverId: server.id,
+        primaryDomain: 'owner-eligibility.example.com',
+      );
+      final peerProject = projectFixture(
+        id: 'project-peer-link-eligibility',
+        name: 'Peer project',
+        serverId: server.id,
+        primaryDomain: 'peer-eligibility.example.com',
+      );
+      final foreignProject = projectFixture(
+        id: 'project-foreign-link-eligibility',
+        name: 'Foreign project',
+        serverId: 'another-server',
+        primaryDomain: 'foreign-eligibility.example.com',
+      );
+      final projectRepository = ProjectRepository(database);
+      await projectRepository.createProject(
+        projectRecord(ownerProject, serverId: server.id, isActive: true),
+      );
+      await projectRepository.createProject(
+        projectRecord(peerProject, serverId: server.id),
+      );
+      await projectRepository.createProject(
+        projectRecord(foreignProject, serverId: 'another-server'),
+      );
+
+      await pumpProjectWorkspace(
+        tester,
+        database: database,
+        overrides: [
+          projectListProvider.overrideWith(
+            () => StaticProjectListNotifier([
+              ownerProject,
+              peerProject,
+              foreignProject,
+            ]),
+          ),
+          selectedProjectProvider.overrideWithValue(ownerProject),
+          selectedServerProvider.overrideWithValue(server),
+          sshServiceProvider.overrideWithValue(
+            SharingDatabaseWorkflowSshService(
+              postgresProjectListBySlug: const {
+                'owner-project': {
+                  'status': 'success',
+                  'service_status': {'configured': true, 'running': true},
+                  'databases': ['owner_db'],
+                  'users': <dynamic>[],
+                },
+              },
+            ),
+          ),
+        ],
+      );
+
+      await tester.tap(find.widgetWithText(Tab, 'Database'));
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const Key('database-tab-scroll')),
+        const Offset(0, -1200),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const Key('database-sharing-link-project-button')),
+      );
+      await tester.pumpAndSettle();
+      // Nothing picked yet: the confirm stays disabled.
+      final confirm = tester.widget<FilledButton>(
+        find.byKey(const Key('database-link-project-confirm-button')),
+      );
+      expect(confirm.onPressed, isNull);
+      await tester.tap(
+        find.byKey(const Key('database-link-project-peer-dropdown')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Peer project'), findsWidgets);
+      expect(find.text('Owner project'), findsNothing);
+      expect(find.text('Foreign project'), findsNothing);
+    });
+
+    testWidgets('Re-linking an existing pair reports already linked', (
+      WidgetTester tester,
+    ) async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(() async => database.close());
+      final server = serverWithDatabaseEnabled;
+      final ownerProject = projectFixture(
+        id: 'project-owner-link-repeat',
+        name: 'Owner project',
+        serverId: server.id,
+        primaryDomain: 'owner-repeat.example.com',
+      );
+      final peerProject = projectFixture(
+        id: 'project-peer-link-repeat',
+        name: 'Peer project',
+        serverId: server.id,
+        primaryDomain: 'peer-repeat.example.com',
+      );
+      final projectRepository = ProjectRepository(database);
+      await projectRepository.createProject(
+        projectRecord(ownerProject, serverId: server.id, isActive: true),
+      );
+      await projectRepository.createProject(
+        projectRecord(peerProject, serverId: server.id),
+      );
+      await ProjectNetworkTrustRepository(database).linkProjects(
+        serverId: server.id,
+        projectIds: <String>[ownerProject.id, peerProject.id],
+      );
+
+      await pumpProjectWorkspace(
+        tester,
+        database: database,
+        overrides: [
+          projectListProvider.overrideWith(
+            () => StaticProjectListNotifier([ownerProject, peerProject]),
+          ),
+          selectedProjectProvider.overrideWithValue(ownerProject),
+          selectedServerProvider.overrideWithValue(server),
+          sshServiceProvider.overrideWithValue(
+            SharingDatabaseWorkflowSshService(
+              postgresProjectListBySlug: const {
+                'owner-project': {
+                  'status': 'success',
+                  'service_status': {'configured': true, 'running': true},
+                  'databases': ['owner_db'],
+                  'users': <dynamic>[],
+                },
+              },
+            ),
+          ),
+        ],
+      );
+
+      await tester.tap(find.widgetWithText(Tab, 'Database'));
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const Key('database-tab-scroll')),
+        const Offset(0, -1200),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const Key('database-sharing-link-project-button')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('database-link-project-peer-dropdown')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Peer project').last);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('database-link-project-confirm-button')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Already linked.'), findsOneWidget);
+      final groups = await ProjectNetworkTrustRepository(
+        database,
+      ).listGroupsForProject(ownerProject.id);
+      expect(groups, hasLength(1));
+    });
+
+    testWidgets('Remove link deletes the membership after confirmation', (
+      WidgetTester tester,
+    ) async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(() async => database.close());
+      final server = serverWithDatabaseEnabled;
+      final ownerProject = projectFixture(
+        id: 'project-owner-link-remove',
+        name: 'Owner project',
+        serverId: server.id,
+        primaryDomain: 'owner-remove.example.com',
+      );
+      final peerProject = projectFixture(
+        id: 'project-peer-link-remove',
+        name: 'Peer project',
+        serverId: server.id,
+        primaryDomain: 'peer-remove.example.com',
+      );
+      final projectRepository = ProjectRepository(database);
+      await projectRepository.createProject(
+        projectRecord(ownerProject, serverId: server.id, isActive: true),
+      );
+      await projectRepository.createProject(
+        projectRecord(peerProject, serverId: server.id),
+      );
+      final group = await ProjectNetworkTrustRepository(database).linkProjects(
+        serverId: server.id,
+        projectIds: <String>[ownerProject.id, peerProject.id],
+      );
+      final sshService = SharingDatabaseWorkflowSshService(
+        postgresProjectListBySlug: const {
+          'owner-project': {
+            'status': 'success',
+            'service_status': {'configured': true, 'running': true},
+            'databases': ['owner_db'],
+            'users': <dynamic>[],
+          },
+        },
+      );
+
+      await pumpProjectWorkspace(
+        tester,
+        database: database,
+        overrides: [
+          projectListProvider.overrideWith(
+            () => StaticProjectListNotifier([ownerProject, peerProject]),
+          ),
+          selectedProjectProvider.overrideWithValue(ownerProject),
+          selectedServerProvider.overrideWithValue(server),
+          sshServiceProvider.overrideWithValue(sshService),
+        ],
+      );
+
+      await tester.tap(find.widgetWithText(Tab, 'Database'));
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const Key('database-tab-scroll')),
+        const Offset(0, -1200),
+      );
+      await tester.pumpAndSettle();
+      final engineCallsBeforeRemove = sshService.callLog.length;
+
+      final removeButton = find.byKey(
+        Key('database-sharing-remove-link-${group.id}'),
+      );
+      expect(removeButton, findsOneWidget);
+      await tester.ensureVisible(removeButton);
+      await tester.pumpAndSettle();
+      await tester.tap(removeButton);
+      await tester.pumpAndSettle();
+      expect(find.text('Remove this link?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Linked with Peer project'), findsOneWidget);
+
+      await tester.ensureVisible(removeButton);
+      await tester.pumpAndSettle();
+      await tester.tap(removeButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Remove link'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Link removed.'), findsOneWidget);
+      expect(sshService.callLog.length, engineCallsBeforeRemove);
+      expect(
+        find.textContaining('This project is not linked to another project'),
+        findsOneWidget,
+      );
+      expect(
+        await ProjectNetworkTrustRepository(
+          database,
+        ).listGroupsForProject(ownerProject.id),
+        isEmpty,
+      );
+    });
+
+    testWidgets('Link dialog without eligible peers explains instead', (
+      WidgetTester tester,
+    ) async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(() async => database.close());
+      final server = serverWithDatabaseEnabled;
+      final ownerProject = projectFixture(
+        id: 'project-owner-link-solo',
+        name: 'Owner project',
+        serverId: server.id,
+        primaryDomain: 'owner-solo.example.com',
+      );
+      await ProjectRepository(database).createProject(
+        projectRecord(ownerProject, serverId: server.id, isActive: true),
+      );
+
+      await pumpProjectWorkspace(
+        tester,
+        database: database,
+        overrides: [
+          projectListProvider.overrideWith(
+            () => StaticProjectListNotifier([ownerProject]),
+          ),
+          selectedProjectProvider.overrideWithValue(ownerProject),
+          selectedServerProvider.overrideWithValue(server),
+          sshServiceProvider.overrideWithValue(
+            SharingDatabaseWorkflowSshService(
+              postgresProjectListBySlug: const {
+                'owner-project': {
+                  'status': 'success',
+                  'service_status': {'configured': true, 'running': true},
+                  'databases': ['owner_db'],
+                  'users': <dynamic>[],
+                },
+              },
+            ),
+          ),
+        ],
+      );
+
+      await tester.tap(find.widgetWithText(Tab, 'Database'));
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const Key('database-tab-scroll')),
+        const Offset(0, -1200),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const Key('database-sharing-link-project-button')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('No other projects on this server yet.'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('database-link-project-peer-dropdown')),
+        findsNothing,
+      );
+      final confirm = tester.widget<FilledButton>(
+        find.byKey(const Key('database-link-project-confirm-button')),
+      );
+      expect(confirm.onPressed, isNull);
+    });
+
+    testWidgets('Link dialog cancel closes without linking', (
+      WidgetTester tester,
+    ) async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(() async => database.close());
+      final server = serverWithDatabaseEnabled;
+      final ownerProject = projectFixture(
+        id: 'project-owner-link-cancel',
+        name: 'Owner project',
+        serverId: server.id,
+        primaryDomain: 'owner-cancel.example.com',
+      );
+      final peerProject = projectFixture(
+        id: 'project-peer-link-cancel',
+        name: 'Peer project',
+        serverId: server.id,
+        primaryDomain: 'peer-cancel.example.com',
+      );
+      final projectRepository = ProjectRepository(database);
+      await projectRepository.createProject(
+        projectRecord(ownerProject, serverId: server.id, isActive: true),
+      );
+      await projectRepository.createProject(
+        projectRecord(peerProject, serverId: server.id),
+      );
+
+      await pumpProjectWorkspace(
+        tester,
+        database: database,
+        overrides: [
+          projectListProvider.overrideWith(
+            () => StaticProjectListNotifier([ownerProject, peerProject]),
+          ),
+          selectedProjectProvider.overrideWithValue(ownerProject),
+          selectedServerProvider.overrideWithValue(server),
+          sshServiceProvider.overrideWithValue(
+            SharingDatabaseWorkflowSshService(
+              postgresProjectListBySlug: const {
+                'owner-project': {
+                  'status': 'success',
+                  'service_status': {'configured': true, 'running': true},
+                  'databases': ['owner_db'],
+                  'users': <dynamic>[],
+                },
+              },
+            ),
+          ),
+        ],
+      );
+
+      await tester.tap(find.widgetWithText(Tab, 'Database'));
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const Key('database-tab-scroll')),
+        const Offset(0, -1200),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const Key('database-sharing-link-project-button')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Link a project'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Link a project'), findsNothing);
+      expect(
+        await ProjectNetworkTrustRepository(
+          database,
+        ).listGroupsForProject(ownerProject.id),
+        isEmpty,
+      );
+    });
+
+    testWidgets('Link failure surfaces the database error state', (
+      WidgetTester tester,
+    ) async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(() async => database.close());
+      final server = serverWithDatabaseEnabled;
+      final ownerProject = projectFixture(
+        id: 'project-owner-link-failure',
+        name: 'Owner project',
+        serverId: server.id,
+        primaryDomain: 'owner-failure.example.com',
+      );
+      final peerProject = projectFixture(
+        id: 'project-peer-link-failure',
+        name: 'Peer project',
+        serverId: server.id,
+        primaryDomain: 'peer-failure.example.com',
+      );
+      final projectRepository = ProjectRepository(database);
+      await projectRepository.createProject(
+        projectRecord(ownerProject, serverId: server.id, isActive: true),
+      );
+      await projectRepository.createProject(
+        projectRecord(peerProject, serverId: server.id),
+      );
+
+      await pumpProjectWorkspace(
+        tester,
+        database: database,
+        overrides: [
+          projectListProvider.overrideWith(
+            () => StaticProjectListNotifier([ownerProject, peerProject]),
+          ),
+          selectedProjectProvider.overrideWithValue(ownerProject),
+          selectedServerProvider.overrideWithValue(server),
+          sshServiceProvider.overrideWithValue(
+            SharingDatabaseWorkflowSshService(
+              postgresProjectListBySlug: const {
+                'owner-project': {
+                  'status': 'success',
+                  'service_status': {'configured': true, 'running': true},
+                  'databases': ['owner_db'],
+                  'users': <dynamic>[],
+                },
+              },
+            ),
+          ),
+          projectNetworkTrustRepositoryProvider.overrideWithValue(
+            FailingTrustMutationRepository(database),
+          ),
+        ],
+      );
+
+      await tester.tap(find.widgetWithText(Tab, 'Database'));
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const Key('database-tab-scroll')),
+        const Offset(0, -1200),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const Key('database-sharing-link-project-button')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('database-link-project-peer-dropdown')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Peer project').last);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('database-link-project-confirm-button')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('database-error-card')), findsOneWidget);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('database-error-text'))).data,
+        'Could not link projects: Bad state: link write failed',
+      );
+    });
+
+    testWidgets('Remove link from a larger group names the group', (
+      WidgetTester tester,
+    ) async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(() async => database.close());
+      final server = serverWithDatabaseEnabled;
+      final ownerProject = projectFixture(
+        id: 'project-owner-link-trio',
+        name: 'Owner project',
+        serverId: server.id,
+        primaryDomain: 'owner-trio.example.com',
+      );
+      final peerProject = projectFixture(
+        id: 'project-peer-link-trio',
+        name: 'Peer project',
+        serverId: server.id,
+        primaryDomain: 'peer-trio.example.com',
+      );
+      final thirdProject = projectFixture(
+        id: 'project-third-link-trio',
+        name: 'Third project',
+        serverId: server.id,
+        primaryDomain: 'third-trio.example.com',
+      );
+      final projectRepository = ProjectRepository(database);
+      await projectRepository.createProject(
+        projectRecord(ownerProject, serverId: server.id, isActive: true),
+      );
+      await projectRepository.createProject(
+        projectRecord(peerProject, serverId: server.id),
+      );
+      await projectRepository.createProject(
+        projectRecord(thirdProject, serverId: server.id),
+      );
+      final group = await ProjectNetworkTrustRepository(database).linkProjects(
+        serverId: server.id,
+        projectIds: <String>[ownerProject.id, peerProject.id, thirdProject.id],
+        displayName: 'Backend trio',
+      );
+
+      await pumpProjectWorkspace(
+        tester,
+        database: database,
+        overrides: [
+          projectListProvider.overrideWith(
+            () => StaticProjectListNotifier([
+              ownerProject,
+              peerProject,
+              thirdProject,
+            ]),
+          ),
+          selectedProjectProvider.overrideWithValue(ownerProject),
+          selectedServerProvider.overrideWithValue(server),
+          sshServiceProvider.overrideWithValue(
+            SharingDatabaseWorkflowSshService(
+              postgresProjectListBySlug: const {
+                'owner-project': {
+                  'status': 'success',
+                  'service_status': {'configured': true, 'running': true},
+                  'databases': ['owner_db'],
+                  'users': <dynamic>[],
+                },
+              },
+            ),
+          ),
+        ],
+      );
+
+      await tester.tap(find.widgetWithText(Tab, 'Database'));
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const Key('database-tab-scroll')),
+        const Offset(0, -1200),
+      );
+      await tester.pumpAndSettle();
+
+      final removeButton = find.byKey(
+        Key('database-sharing-remove-link-${group.id}'),
+      );
+      await tester.ensureVisible(removeButton);
+      await tester.pumpAndSettle();
+      await tester.tap(removeButton);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('Owner project will leave Backend trio'),
+        findsOneWidget,
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Remove link'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Link removed.'), findsOneWidget);
+      final survivors = await ProjectNetworkTrustRepository(
+        database,
+      ).listGroupsForProject(peerProject.id);
+      expect(survivors, hasLength(1));
+      expect(
+        survivors.single.memberProjectIds,
+        containsAll([peerProject.id, thirdProject.id]),
+      );
+    });
+
+    testWidgets('Remove failure surfaces the database error state', (
+      WidgetTester tester,
+    ) async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(() async => database.close());
+      final server = serverWithDatabaseEnabled;
+      final ownerProject = projectFixture(
+        id: 'project-owner-remove-failure',
+        name: 'Owner project',
+        serverId: server.id,
+        primaryDomain: 'owner-remove-failure.example.com',
+      );
+      final peerProject = projectFixture(
+        id: 'project-peer-remove-failure',
+        name: 'Peer project',
+        serverId: server.id,
+        primaryDomain: 'peer-remove-failure.example.com',
+      );
+      final projectRepository = ProjectRepository(database);
+      await projectRepository.createProject(
+        projectRecord(ownerProject, serverId: server.id, isActive: true),
+      );
+      await projectRepository.createProject(
+        projectRecord(peerProject, serverId: server.id),
+      );
+      final group = await ProjectNetworkTrustRepository(database).linkProjects(
+        serverId: server.id,
+        projectIds: <String>[ownerProject.id, peerProject.id],
+      );
+
+      await pumpProjectWorkspace(
+        tester,
+        database: database,
+        overrides: [
+          projectListProvider.overrideWith(
+            () => StaticProjectListNotifier([ownerProject, peerProject]),
+          ),
+          selectedProjectProvider.overrideWithValue(ownerProject),
+          selectedServerProvider.overrideWithValue(server),
+          sshServiceProvider.overrideWithValue(
+            SharingDatabaseWorkflowSshService(
+              postgresProjectListBySlug: const {
+                'owner-project': {
+                  'status': 'success',
+                  'service_status': {'configured': true, 'running': true},
+                  'databases': ['owner_db'],
+                  'users': <dynamic>[],
+                },
+              },
+            ),
+          ),
+          projectNetworkTrustRepositoryProvider.overrideWithValue(
+            FailingTrustMutationRepository(database),
+          ),
+        ],
+      );
+
+      await tester.tap(find.widgetWithText(Tab, 'Database'));
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const Key('database-tab-scroll')),
+        const Offset(0, -1200),
+      );
+      await tester.pumpAndSettle();
+
+      final removeButton = find.byKey(
+        Key('database-sharing-remove-link-${group.id}'),
+      );
+      await tester.ensureVisible(removeButton);
+      await tester.pumpAndSettle();
+      await tester.tap(removeButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Remove link'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('database-error-card')), findsOneWidget);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('database-error-text'))).data,
+        'Could not remove link: Bad state: remove write failed',
+      );
+    });
+
     testWidgets('Database tab surfaces linked project loading failures', (
       WidgetTester tester,
     ) async {

@@ -788,6 +788,29 @@ class ThrowingProjectNetworkTrustRepository
   }
 }
 
+/// Trust reads work; link and remove writes fail. Covers the sharing card's
+/// mutation error states without breaking the initial card load.
+class FailingTrustMutationRepository extends ProjectNetworkTrustRepository {
+  FailingTrustMutationRepository(super.database);
+
+  @override
+  Future<ProjectNetworkGroupRecord> linkProjects({
+    required String serverId,
+    required Iterable<String> projectIds,
+    String? displayName,
+  }) async {
+    throw StateError('link write failed');
+  }
+
+  @override
+  Future<void> removeProjectFromGroup({
+    required String groupId,
+    required String projectId,
+  }) async {
+    throw StateError('remove write failed');
+  }
+}
+
 class DatabaseWorkflowSshService extends LegacySshService {
   DatabaseWorkflowSshService({
     required this.projectListResponse,

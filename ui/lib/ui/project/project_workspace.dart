@@ -96,6 +96,7 @@ part 'workspace/database/database_create_user_dialog.dart';
 part 'workspace/database/database_managed_service_state_card.dart';
 part 'workspace/database/database_sqlite_card.dart';
 part 'workspace/database/database_project_sharing_card.dart';
+part 'workspace/database/database_link_project_dialog.dart';
 part 'workspace/comms/email_domain_tabs.dart';
 part 'workspace/backup/backup_tab.dart';
 part 'workspace/backup/backup_state_methods.dart';
