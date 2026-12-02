@@ -11,6 +11,7 @@ import '../../providers/pending_enrollment_provider.dart';
 import '../../providers/project_provider.dart';
 import '../../providers/server_provider.dart';
 import '../../providers/project_deletion_provider.dart';
+import '../../providers/recovery_reconciliation_provider.dart';
 import '../../ui/layout/home_dashboard_view.dart';
 import '../../ui/project/create_project_view.dart';
 import '../../ui/project/project_workspace.dart';
@@ -57,9 +58,11 @@ class WorkspaceBody extends StatelessWidget {
     required this.onAppSettingsDestinationSelected,
     required this.deletedProjectNotice,
     required this.projectDeletionRecoveries,
+    required this.restoreOrphans,
     required this.onDismissDeletedProjectNotice,
     required this.onRetryProjectCleanup,
     required this.onRemovePendingProjectLocalRecord,
+    required this.onReviewRestoreOrphan,
     required this.onProjectDeleted,
     required this.onRemoveSelectedServer,
     required this.onTerminalLine,
@@ -150,11 +153,14 @@ class WorkspaceBody extends StatelessWidget {
   final ValueChanged<String> onAppSettingsDestinationSelected;
   final DeletedProjectNotice? deletedProjectNotice;
   final List<ProjectDeletionRecoveryRecord> projectDeletionRecoveries;
+  final List<PendingRestoreOrphan> restoreOrphans;
   final VoidCallback onDismissDeletedProjectNotice;
   final Future<void> Function(ProjectDeletionRecoveryRecord recovery)
   onRetryProjectCleanup;
   final Future<void> Function(ProjectDeletionRecoveryRecord recovery)
   onRemovePendingProjectLocalRecord;
+  final Future<void> Function(PendingRestoreOrphan orphan)
+  onReviewRestoreOrphan;
   final ValueChanged<ProjectDeletionOutcome> onProjectDeleted;
   final Future<void> Function() onRemoveSelectedServer;
   final void Function(
@@ -301,10 +307,12 @@ class WorkspaceBody extends StatelessWidget {
           serverCount: serverCount,
           deletedProjectNotice: deletedProjectNotice,
           projectDeletionRecoveries: projectDeletionRecoveries,
+          restoreOrphans: restoreOrphans,
           pendingSetupServerIds: pendingSetupServerIds,
           onDismissDeletedProjectNotice: onDismissDeletedProjectNotice,
           onRetryProjectCleanup: onRetryProjectCleanup,
           onRemovePendingProjectLocalRecord: onRemovePendingProjectLocalRecord,
+          onReviewRestoreOrphan: onReviewRestoreOrphan,
           onOpenProject: onOpenProject,
           onSelectServer: onSelectServer,
           onRetryServerSetup: onRetryServerSetup,

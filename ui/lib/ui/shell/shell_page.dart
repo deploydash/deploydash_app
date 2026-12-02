@@ -29,10 +29,12 @@ import '../../providers/agent_access_service.dart';
 import '../../services/app_analytics_service.dart';
 import '../../providers/project_deletion_provider.dart';
 import '../../providers/project_lifecycle_provider.dart';
+import '../../providers/recovery_reconciliation_provider.dart';
 import '../../services/ssh_service.dart';
 import '../../utils/host_format.dart';
 import '../../ui/layout/main_layout.dart';
 import '../../ui/layout/home_dashboard_view.dart';
+import '../../ui/layout/restore_orphan_dialog.dart';
 import '../../ui/navigation/desktop_route.dart';
 import '../../ui/project/create_project_view.dart';
 import '../../ui/project/workspace/shell/project_destinations.dart';
@@ -113,6 +115,11 @@ class _ShellPageState extends ConsumerState<ShellPage> {
       );
       unawaited(ref.read(telemetrySettingsProvider.notifier).load());
       unawaited(ref.read(desktopStartupActionsProvider).syncTelemetryEnabled());
+      unawaited(
+        ref
+            .read(desktopStartupActionsProvider)
+            .reconcileInterruptedOperations(),
+      );
     });
   }
   // end coverage-gate
@@ -286,6 +293,18 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     _handleProjectDeleted(outcome);
   }
 
+  Future<void> _reviewRestoreOrphan(PendingRestoreOrphan orphan) async {
+    final resolved = await showDialog<bool>(
+      context: context,
+      builder: (_) => RestoreOrphanDialog(orphan: orphan),
+    );
+    if (resolved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${orphan.databaseName} resolved.')),
+      );
+    }
+  }
+
   Future<void> _removePendingProjectLocalRecord(
     ProjectDeletionRecoveryRecord recovery,
   ) async {
@@ -422,6 +441,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     final serverCatalog = ref.watch(serverCatalogProvider);
     final projectDeletionRecoveries =
         ref.watch(projectDeletionRecoveriesProvider).value ?? const [];
+    final restoreOrphans = ref.watch(pendingRestoreOrphansProvider);
     final selectedServer = serverCatalog.selectedServer;
     // Hoisted so the `!= null` check promotes it; a public final field on the
     // state object is never promoted.
@@ -698,11 +718,13 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                                     deletedProjectNotice: _deletedProjectNotice,
                                     projectDeletionRecoveries:
                                         projectDeletionRecoveries,
+                                    restoreOrphans: restoreOrphans,
                                     onDismissDeletedProjectNotice:
                                         _clearDeletedProjectNotice,
                                     onRetryProjectCleanup: _retryProjectCleanup,
                                     onRemovePendingProjectLocalRecord:
                                         _removePendingProjectLocalRecord,
+                                    onReviewRestoreOrphan: _reviewRestoreOrphan,
                                     onProjectDeleted: _handleProjectDeleted,
                                     onRemoveSelectedServer:
                                         _handleRemoveSelectedServer,

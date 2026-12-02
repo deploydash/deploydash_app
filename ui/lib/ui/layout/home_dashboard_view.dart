@@ -4,6 +4,7 @@ import 'package:yaru/yaru.dart';
 import '../../domain/server.dart';
 import '../../providers/project_deletion_provider.dart';
 import '../../providers/project_provider.dart';
+import '../../providers/recovery_reconciliation_provider.dart';
 import '../system/app_copy.dart';
 import '../system/app_dialogs.dart';
 import '../system/app_sections.dart';
@@ -41,10 +42,12 @@ class HomeDashboardView extends StatelessWidget {
     required this.deletedProjectNotice,
     this.servers = const <Server>[],
     this.projectDeletionRecoveries = const [],
+    this.restoreOrphans = const [],
     this.pendingSetupServerIds = const {},
     required this.onDismissDeletedProjectNotice,
     this.onRetryProjectCleanup,
     this.onRemovePendingProjectLocalRecord,
+    this.onReviewRestoreOrphan,
     this.onSelectServer,
     this.onRetryServerSetup,
     required this.onOpenProject,
@@ -66,11 +69,14 @@ class HomeDashboardView extends StatelessWidget {
   final int serverCount;
   final DeletedProjectNotice? deletedProjectNotice;
   final List<ProjectDeletionRecoveryRecord> projectDeletionRecoveries;
+  final List<PendingRestoreOrphan> restoreOrphans;
   final VoidCallback onDismissDeletedProjectNotice;
   final Future<void> Function(ProjectDeletionRecoveryRecord recovery)?
   onRetryProjectCleanup;
   final Future<void> Function(ProjectDeletionRecoveryRecord recovery)?
   onRemovePendingProjectLocalRecord;
+  final Future<void> Function(PendingRestoreOrphan orphan)?
+  onReviewRestoreOrphan;
   final ValueChanged<String>? onSelectServer;
 
   /// Ids of servers saved before provisioning finished. Those rows carry a
@@ -178,6 +184,14 @@ class HomeDashboardView extends StatelessWidget {
               recovery: recovery,
               onRetry: onRetryProjectCleanup,
               onRemoveLocalRecord: onRemovePendingProjectLocalRecord,
+            ),
+          for (final orphan in restoreOrphans)
+            _RestoreOrphanCard(
+              key: Key(
+                'home-restore-orphan-${orphan.projectId}-${orphan.databaseName}',
+              ),
+              orphan: orphan,
+              onReview: onReviewRestoreOrphan,
             ),
           Wrap(
             key: const Key('home-overview-panel'),
@@ -744,6 +758,31 @@ class _ProjectCleanupCardState extends State<_ProjectCleanupCard> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _RestoreOrphanCard extends StatelessWidget {
+  const _RestoreOrphanCard({super.key, required this.orphan, this.onReview});
+
+  final PendingRestoreOrphan orphan;
+  final Future<void> Function(PendingRestoreOrphan orphan)? onReview;
+
+  @override
+  Widget build(BuildContext context) {
+    return _HomeCard(
+      icon: YaruIcons.information,
+      title: 'Interrupted restore needs review for ${orphan.projectName}',
+      subtitle:
+          '${orphan.databaseName} exists on the server but is not registered.',
+      action: FilledButton(
+        key: Key('home-restore-orphan-review-${orphan.databaseName}'),
+        onPressed: onReview == null ? null : () => onReview!(orphan),
+        child: const Text('Review'),
+      ),
+      child: const Text(
+        'Adopt it to keep the data, or drop it so the name can be restored again.',
       ),
     );
   }

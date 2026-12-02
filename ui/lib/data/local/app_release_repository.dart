@@ -757,6 +757,17 @@ class AppReleaseRepository {
     return _listJournalByStatus(status: 'failed', limit: limit);
   }
 
+  /// Operations interrupted before reporting back, oldest first.
+  ///
+  /// A crash between the remote call and the status write leaves
+  /// `pending_remote` behind; the startup recovery pass reconciles these
+  /// against live server state.
+  Future<List<ProjectManagedOperationJournalRecord>> listPendingJournal({
+    int limit = 100,
+  }) {
+    return _listJournalByStatus(status: 'pending_remote', limit: limit);
+  }
+
   // coverage-gate: latest_failed_deploy_journal
   /// Finds a recoverable failed outcome only when it is still the latest one.
   Future<ProjectManagedOperationJournalRecord?>
