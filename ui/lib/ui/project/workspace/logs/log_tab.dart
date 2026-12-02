@@ -345,7 +345,9 @@ class _RuntimeLogSummaryState extends ConsumerState<_RuntimeLogSummary> {
                 _filter = value;
               }),
               decoration: InputDecoration(
-                hintText: 'Filter logs by keyword',
+                // A label, not a hint: hints stop naming the field once it
+                // holds text, and identical label+hint text double-announces.
+                labelText: 'Filter logs by keyword',
                 prefixIcon: const Icon(Icons.search),
                 suffixIcon: _filter.trim().isEmpty
                     ? null
@@ -356,7 +358,11 @@ class _RuntimeLogSummaryState extends ConsumerState<_RuntimeLogSummary> {
                             _filter = '';
                           });
                         },
-                        icon: const Icon(Icons.clear),
+                        tooltip: 'Clear filter',
+                        icon: const Icon(
+                          Icons.clear,
+                          semanticLabel: 'Clear filter',
+                        ),
                       ),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(8),
@@ -544,7 +550,9 @@ class _DeploymentLogSummaryState extends ConsumerState<_DeploymentLogSummary> {
                 _filter = value;
               }),
               decoration: InputDecoration(
-                hintText: 'Filter deployment logs by keyword',
+                // A label, not a hint: hints stop naming the field once it
+                // holds text, and identical label+hint text double-announces.
+                labelText: 'Filter deployment logs by keyword',
                 prefixIcon: const Icon(Icons.search),
                 suffixIcon: _filter.trim().isEmpty
                     ? null
@@ -555,7 +563,11 @@ class _DeploymentLogSummaryState extends ConsumerState<_DeploymentLogSummary> {
                             _filter = '';
                           });
                         },
-                        icon: const Icon(Icons.clear),
+                        tooltip: 'Clear filter',
+                        icon: const Icon(
+                          Icons.clear,
+                          semanticLabel: 'Clear filter',
+                        ),
                       ),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(8),

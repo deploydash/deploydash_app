@@ -6,6 +6,8 @@ import 'package:ui/ui/system/app_workspace.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../_support/semantics_tree_support.dart';
+
 const _server = Server(
   id: 'server-1',
   name: 'Prod-01',
@@ -383,6 +385,128 @@ void main() {
     );
     await tester.pump();
     expect(find.byKey(const Key('home-projects-filter-empty')), findsOneWidget);
+  });
+
+  testWidgets('Home server rows expose their own accessible names', (
+    WidgetTester tester,
+  ) async {
+    bool hasSeparateRow(String name, String notMerged) =>
+        tappableSemanticsLabels(
+          tester,
+        ).any((label) => label.contains(name) && !label.contains(notMerged));
+
+    const project = Project(
+      id: 'project-9',
+      serverId: 'server-0',
+      name: 'Project 9',
+      type: 'app',
+      gitUrl: 'https://github.com/example/project-9',
+      primaryDomain: 'project-9.example.com',
+    );
+    final servers = <Server>[
+      Server(
+        id: 'server-0',
+        name: 'Server 0',
+        host: '203.0.113.0',
+        port: 22,
+        sshUser: 'ubuntu',
+        authMethod: ServerAuthMethod.password,
+      ),
+    ];
+    String? selectedId;
+    Server? selected;
+    await tester.pumpWidget(
+      _wrap(
+        StatefulBuilder(
+          builder: (context, setState) => _home(
+            servers: servers,
+            selectedServer: selected,
+            projects: selected == null ? const <Project>[] : const [project],
+            onSelectServer: (id) {
+              selectedId = id;
+              setState(() {
+                selected = servers.firstWhere((server) => server.id == id);
+              });
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(hasSeparateRow('Server 0', 'Servers\n'), isTrue);
+
+    await tester.tap(find.byKey(const Key('home-server-server-0')));
+    await tester.pump();
+    expect(selectedId, 'server-0');
+    expect(find.text('Project 9'), findsOneWidget);
+    expect(hasSeparateRow('Server 0', 'Servers\n'), isTrue);
+  });
+
+  testWidgets('Home filters stay named through a no-match query', (
+    WidgetTester tester,
+  ) async {
+    bool hasNamedFilterField(String label) =>
+        semanticsTreeHasLabeledTextField(tester, label);
+
+    tester.view.physicalSize = const Size(1400, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final servers = <Server>[
+      for (var index = 0; index < homeServerFilterThreshold; index++)
+        Server(
+          id: 'server-$index',
+          name: 'Server $index',
+          host: '203.0.113.$index',
+          port: 22,
+          sshUser: 'ubuntu',
+          authMethod: ServerAuthMethod.password,
+        ),
+    ];
+    final projects = <Project>[
+      for (var index = 0; index < homeProjectFilterThreshold; index++)
+        Project(
+          id: 'project-$index',
+          serverId: 'server-0',
+          name: 'Project $index',
+          type: 'app',
+          gitUrl: 'https://github.com/example/project-$index',
+          primaryDomain: 'project-$index.example.com',
+        ),
+    ];
+
+    await tester.pumpWidget(
+      _wrap(
+        _home(
+          servers: servers,
+          selectedServer: servers.first,
+          projects: projects,
+          onSelectServer: (_) {},
+        ),
+      ),
+    );
+
+    expect(hasNamedFilterField('Filter servers'), isTrue);
+
+    await tester.tap(find.byKey(const Key('home-server-filter-field')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('home-server-filter-field')),
+      'nothing',
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('home-servers-filter-empty')), findsOneWidget);
+    expect(hasNamedFilterField('Filter servers'), isTrue);
+
+    await tester.enterText(
+      find.byKey(const Key('home-project-filter-field')),
+      'nothing',
+    );
+    await tester.pump();
+    expect(find.byKey(const Key('home-projects-filter-empty')), findsOneWidget);
+    expect(hasNamedFilterField('Filter projects'), isTrue);
   });
 
   testWidgets('Home dashboard explains a server without projects', (

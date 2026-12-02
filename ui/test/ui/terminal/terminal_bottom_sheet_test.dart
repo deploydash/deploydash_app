@@ -28,6 +28,52 @@ void main() {
     expect(find.text('Advanced activity'), findsOneWidget);
   });
 
+  testWidgets('Panel controls keep their accessible names in every state', (
+    WidgetTester tester,
+  ) async {
+    String buttonLabel(String key) =>
+        tester.getSemantics(find.byKey(Key(key))).label;
+    String? buttonTooltip(String key) =>
+        tester.widget<IconButton>(find.byKey(Key(key))).tooltip;
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              Expanded(child: SizedBox()),
+              TerminalBottomSheet(initialHeight: 180),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(buttonLabel('terminal-minimize-button'), 'Open advanced activity');
+    expect(buttonTooltip('terminal-minimize-button'), 'Open advanced activity');
+
+    await tester.tap(find.byKey(const Key('terminal-minimize-button')));
+    await tester.pumpAndSettle();
+    expect(
+      buttonLabel('terminal-minimize-button'),
+      'Minimize advanced activity',
+    );
+    expect(
+      buttonTooltip('terminal-minimize-button'),
+      'Minimize advanced activity',
+    );
+    expect(
+      buttonLabel('terminal-maximize-button'),
+      'Maximize advanced activity',
+    );
+
+    await tester.tap(find.byKey(const Key('terminal-maximize-button')));
+    await tester.pumpAndSettle();
+    expect(buttonLabel('terminal-maximize-button'), 'Restore panel size');
+    expect(buttonTooltip('terminal-maximize-button'), 'Restore panel size');
+  });
+
   testWidgets('TerminalBottomSheet accepts stream output', (
     WidgetTester tester,
   ) async {

@@ -274,7 +274,11 @@ class _DatabaseSqliteCard extends StatelessWidget {
                                     strokeWidth: 2,
                                   ),
                                 )
-                              : const Icon(Icons.refresh, size: 16),
+                              : const Icon(
+                                  Icons.refresh,
+                                  size: 16,
+                                  semanticLabel: 'Refresh storage status',
+                                ),
                         ),
                         if (!sqlite.isPrimary)
                           OutlinedButton.icon(
@@ -325,7 +329,11 @@ class _DatabaseSqliteCard extends StatelessWidget {
                                     strokeWidth: 2,
                                   ),
                                 )
-                              : const Icon(Icons.delete_outline, size: 16),
+                              : const Icon(
+                                  Icons.delete_outline,
+                                  size: 16,
+                                  semanticLabel: 'Delete SQLite database',
+                                ),
                         ),
                       ],
                     ),

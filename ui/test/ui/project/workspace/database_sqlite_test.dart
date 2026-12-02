@@ -1498,5 +1498,60 @@ void main() {
       expect(sqliteStorage['mount_path'], '/workspace/sqlite');
       expect(sqliteStorage['file_name'], 'main.sqlite3');
     });
+
+    testWidgets('SQLite refresh and delete buttons expose accessible names', (
+      WidgetTester tester,
+    ) async {
+      final database = await createDatabaseWithSqliteRows([
+        sqliteRecord(
+          id: 'sqlite-primary',
+          name: 'Primary',
+          volumeName: 'deploydash_sqlite_regs-v3_primary',
+          isPrimary: true,
+        ),
+      ]);
+      final sshService = DatabaseSqliteWorkflowSshService(
+        projectListResponse: const <String, dynamic>{
+          'status': 'success',
+          'service_status': <String, dynamic>{
+            'configured': true,
+            'running': true,
+          },
+          'databases': <String>['alpha_db'],
+          'users': <Map<String, dynamic>>[],
+        },
+      );
+      await pumpProjectWorkspace(
+        tester,
+        database: database,
+        overrides: [
+          selectedProjectProvider.overrideWithValue(selectedProject),
+          selectedServerProvider.overrideWithValue(serverWithDatabaseEnabled),
+          sshServiceProvider.overrideWithValue(sshService),
+        ],
+      );
+
+      await tester.tap(find.widgetWithText(Tab, 'Database'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('database-type-sqlite-tab')));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester
+            .getSemantics(
+              find.byKey(const Key('database-sqlite-refresh-sqlite-primary')),
+            )
+            .label,
+        'Refresh storage status',
+      );
+      expect(
+        tester
+            .getSemantics(
+              find.byKey(const Key('database-sqlite-delete-sqlite-primary')),
+            )
+            .label,
+        'Delete SQLite database',
+      );
+    });
   }, skip: !sqliteAvailable);
 }

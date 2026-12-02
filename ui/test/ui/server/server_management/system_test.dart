@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../../_support/semantics_tree_support.dart';
 import '_support/server_management_harness.dart';
 
 /// Server Management system tab.
@@ -110,6 +111,36 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Security updates need a server restart'), findsNothing);
+  });
+
+  testWidgets('Server address exposes an editable named field', (
+    WidgetTester tester,
+  ) async {
+    bool hasNamedAddressField() =>
+        semanticsTreeHasLabeledTextField(tester, 'Server address');
+
+    final sshService = SystemWorkflowSshService();
+    final catalogNotifier = FakeServerCatalogNotifier(
+      ServerCatalogState(
+        isLoading: false,
+        onboardingComplete: true,
+        servers: const [serverWithCredentials],
+        selectedServerId: serverWithCredentials.id,
+      ),
+    );
+
+    await pumpServerManagement(
+      tester,
+      server: serverWithCredentials,
+      overrides: [
+        sshServiceProvider.overrideWithValue(sshService),
+        serverCatalogProvider.overrideWith(() => catalogNotifier),
+      ],
+    );
+    await tester.tap(find.widgetWithText(Tab, 'Settings'));
+    await tester.pumpAndSettle();
+
+    expect(hasNamedAddressField(), isTrue);
   });
 
   testWidgets('System tab can update the saved server address', (
