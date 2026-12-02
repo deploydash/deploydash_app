@@ -208,6 +208,7 @@ class WorkspaceBody extends StatelessWidget {
           onSavePendingServer: onSavePendingServer,
           onUpdatePendingServer: onUpdatePendingServer,
           onAdoptManagedIdentity: onAdoptManagedIdentity,
+          onCompleteServiceSelection: onCompleteServiceSelection,
         ),
       );
     }

@@ -8,6 +8,7 @@ import 'package:ui/models/app_user_attribute.dart';
 import 'package:ui/models/result.dart';
 import 'package:ui/main.dart';
 import 'package:ui/ui/navigation/desktop_route.dart';
+import 'package:ui/ui/server/server_onboarding_view.dart';
 import 'package:ui/ui/shell/shell_page.dart';
 import 'package:ui/providers/desktop_startup_provider.dart';
 import 'package:ui/providers/pending_enrollment_provider.dart';
@@ -366,6 +367,19 @@ void main() {
     expect(find.byKey(const Key('server-onboarding-start-button')), findsOne);
   });
 
+  testWidgets('First-run wizard receives the service completion callback', (
+    WidgetTester tester,
+  ) async {
+    await _pumpShellPage(tester, withServer: false);
+
+    // The wizard only completes service selection when this callback is
+    // set; without it Continue silently returns to idle on Choose services.
+    final wizard = tester.widget<ServerOnboardingView>(
+      find.byKey(const Key('server-onboarding-first-run')),
+    );
+    expect(wizard.onCompleteServiceSelection, isNotNull);
+  });
+
   testWidgets('First-run Home action opens the safe no-server dashboard', (
     WidgetTester tester,
   ) async {
@@ -609,6 +623,59 @@ void main() {
     // The enrolled save cleared the stash: relaunching the wizard opens
     // blank instead of saving a second record.
     expect(container.read(pendingEnrollmentProvider), isNull);
+  });
+
+  testWidgets('first-run Continue without services opens server management', (
+    WidgetTester tester,
+  ) async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+    final setupNotifier = _PendingSetupServerNotifier();
+    await _pumpShellPage(
+      tester,
+      withServer: false,
+      database: database,
+      serverNotifier: setupNotifier,
+      pendingEnrollment: PendingEnrollment(
+        draft: const ServerDraft(
+          name: 'Production web server',
+          host: '203.0.113.10',
+          port: 22,
+          sshUser: 'ubuntu',
+          authMethod: ServerAuthMethod.password,
+          sshPassword: 'secret',
+        ),
+        checkResult: const <String, dynamic>{
+          'status': 'success',
+          'compatibility': <String, dynamic>{
+            'status': 'pass',
+            'summary': 'Server meets add-server compatibility requirements.',
+            'checks': <Map<String, dynamic>>[],
+          },
+        },
+      ),
+    );
+
+    expect(find.text('Choose services'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const Key('services-selection-continue-button')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Choose services'), findsNothing);
+    expect(
+      find.byKey(const Key('server-management-nav-overview')),
+      findsOneWidget,
+    );
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(ShellPage)),
+    );
+    final servers = container.read(serverCatalogProvider).servers;
+    expect(servers, hasLength(1));
+    expect(
+      container.read(serverCatalogProvider).pendingSetupServerIds,
+      isNot(contains(servers.first.id)),
+    );
   });
 
   testWidgets('first-run setup stays on the wizard while provisioning runs', (

@@ -2510,6 +2510,44 @@ void main() {
     expect(selectedExtensions, contains('vector'));
   });
 
+  testWidgets('Services selection failure stays retryable with feedback', (
+    tester,
+  ) async {
+    var attempts = 0;
+    await _pumpOnboarding(
+      tester,
+      serverNotifier: _FakeServerNotifier(),
+      initialStep: 'services_selection',
+      onCompleteServiceSelection:
+          ({
+            required bool enableEmailAccounts,
+            required bool enableDomains,
+            required bool enableDatabases,
+            required String postgresVersion,
+            required List<String> postgresExtensions,
+          }) async {
+            attempts += 1;
+            throw Exception('database engine unreachable');
+          },
+    );
+
+    await tester.tap(
+      find.byKey(const Key('services-selection-continue-button')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(attempts, 1);
+    expect(
+      find.textContaining('Failed to complete service selection'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('database engine unreachable'), findsOneWidget);
+    final retryButton = tester.widget<FilledButton>(
+      find.byKey(const Key('services-selection-continue-button')),
+    );
+    expect(retryButton.onPressed, isNotNull);
+  });
+
   testWidgets('Services selection keeps email and domains toggles disabled', (
     tester,
   ) async {
