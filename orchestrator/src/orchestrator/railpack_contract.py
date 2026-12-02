@@ -34,7 +34,8 @@ def render_install_pinned_railpack_command():
         f"ASSET={RAILPACK_LINUX_AMD64_ASSET!r} && "
         f"EXPECTED_SHA256={RAILPACK_LINUX_AMD64_SHA256!r} && "
         f"URL=https://github.com/railwayapp/railpack/releases/download/{RAILPACK_VERSION}/${{ASSET}} && "
-        'curl -fsSL "${URL}" -o "${TMP_DIR}/railpack.tar.gz" && '
+        'curl -fsSL -H "Cache-Control: no-cache" -H "Pragma: no-cache" '
+        '"${URL}" -o "${TMP_DIR}/railpack.tar.gz" && '
         "printf '%s  %s\\n' "
         '"${EXPECTED_SHA256}" "${TMP_DIR}/railpack.tar.gz" | sha256sum -c - && '
         'tar -xzf "${TMP_DIR}/railpack.tar.gz" -C "${TMP_DIR}" railpack && '

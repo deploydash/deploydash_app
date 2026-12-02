@@ -210,6 +210,7 @@ _COMPATIBILITY_REACHABILITY_PROBES = (
     {
         "id": "github_releases_reachable",
         "label": "GitHub releases are reachable",
+        "revalidate_on_failure": True,
         "url": (
             "https://github.com/railwayapp/railpack/releases/download/"
             f"{RAILPACK_VERSION}/{RAILPACK_LINUX_AMD64_ASSET}"
