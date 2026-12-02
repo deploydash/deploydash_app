@@ -422,7 +422,15 @@ class ProjectDeletionCoordinator {
     }
 
     recovery = (await _recoveryRepository.getRecovery(project.id)) ?? recovery;
-    return _outcome(project.name, recovery.steps, retainedSqliteVolumes);
+    final outcome = _outcome(
+      project.name,
+      recovery.steps,
+      retainedSqliteVolumes,
+    );
+    if (outcome.completed) {
+      await _recoveryRepository.removeRecovery(project.id);
+    }
+    return outcome;
   }
 
   static ProjectDeletionOutcome _outcome(
