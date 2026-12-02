@@ -466,7 +466,7 @@ extension _AppDeploymentRuntimeMethods on _AppDeploymentSummaryState {
         connection: connection,
         params: {
           'dry_run': false,
-          'release_id': releaseId,
+          if (releaseId != null) 'release_id': releaseId,
           'settings': await _buildWorkflowSettings(
             project: project,
             branch: branch,

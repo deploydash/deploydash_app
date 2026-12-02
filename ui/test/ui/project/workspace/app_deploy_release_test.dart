@@ -1690,7 +1690,9 @@ void main() {
             call['workflow_id'] == 'app' && call['operation_id'] == 'rollback',
       );
       final params = rollbackCall['params'] as Map<String, dynamic>;
-      expect(params['release_id'], isNull);
+      // Automatic selection omits the optional field: the engine rejects
+      // an explicit null before it can switch traffic.
+      expect(params, isNot(contains('release_id')));
       expect(
         sshService.workflowCalls.any(
           (call) =>
