@@ -226,7 +226,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python_path="$(uv python find 3.13)"
+          # uv-managed interpreters are relocatable builds. A bare find can
+          # return the hosted toolcache interpreter whose absolute RUNPATH
+          # breaks the staged bundle on every install (see #117).
+          uv python install 3.13
+          python_path="$(uv python find --managed-python 3.13)"
           test -x "$python_path"
           printf 'ORCHESTRATOR_VENV_PYTHON=%s\n' "$python_path" >> "$GITHUB_ENV"
 
