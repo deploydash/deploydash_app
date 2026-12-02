@@ -171,6 +171,10 @@ class _DatabaseUnlockGateState extends State<DatabaseUnlockGate> {
       appAnalyticsService.trackEnrollment(
         outcome: DataOperationOutcome.success,
       );
+      // Same suspend as the unlock handoff below: the fresh database has no
+      // stored switch yet, and the shell sync applies the default-on within
+      // the same startup (#105).
+      appAnalyticsService.setTelemetryEnabled(false);
       setState(() {
         _pendingEnrollment = pendingEnrollment;
         _unlockedPassphrase = passphrase;
@@ -342,6 +346,12 @@ class _DatabaseUnlockGateState extends State<DatabaseUnlockGate> {
         });
         return;
       }
+      // Suspend before revealing the shell: the stored switch is unreadable
+      // until the provider scope below opens its encrypted database, and an
+      // interaction in that gap would otherwise report on the pre-unlock
+      // default-on (#105). The shell's post-unlock sync re-applies the
+      // stored value within the same startup.
+      appAnalyticsService.setTelemetryEnabled(false);
       setState(() {
         _unlockedPassphrase = passphrase;
         _isSubmitting = false;
