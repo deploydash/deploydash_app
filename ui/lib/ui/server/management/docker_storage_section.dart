@@ -299,7 +299,7 @@ class _DockerStorageSectionState extends ConsumerState<_DockerStorageSection> {
                 width: 180,
                 child: _CompactMetricTile(
                   label: 'Unused images',
-                  value: formatDockerStorageBytes(view.imagesBytes),
+                  value: formatDockerStorageBytes(view.imagesReclaimableBytes),
                 ),
               ),
               SizedBox(
@@ -321,7 +321,7 @@ class _DockerStorageSectionState extends ConsumerState<_DockerStorageSection> {
                 width: 180,
                 child: _CompactMetricTile(
                   label: 'Unused image count',
-                  value: formatDockerStorageCount(view.imagesCount),
+                  value: formatDockerStorageCount(view.imagesUnusedCount),
                   subtle: true,
                 ),
               ),

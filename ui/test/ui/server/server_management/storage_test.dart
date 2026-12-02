@@ -61,9 +61,10 @@ void main() {
       await revealDockerStorage();
 
       expect(
-        find.text('1.25 GB'),
+        find.text('700 MB'),
         findsOneWidget,
-        reason: 'precondition: the first server\u2019s image size is on screen',
+        reason:
+            'precondition: the first server\u2019s unused image size is on screen',
       );
       expect(
         sshService.statusCalls,
@@ -76,7 +77,7 @@ void main() {
       await revealDockerStorage();
 
       expect(
-        find.text('1.25 GB'),
+        find.text('700 MB'),
         findsNothing,
         reason:
             'the previous machine\u2019s Docker usage must not appear '
@@ -94,6 +95,70 @@ void main() {
             'switching servers refetches rather than leaving the pane '
             'permanently blank',
       );
+    },
+  );
+
+  testWidgets(
+    'Docker storage shows zero unused images when every image is active',
+    (tester) async {
+      final sshService = DockerStorageSshService(
+        storageOverride: <String, dynamic>{
+          'images': <String, dynamic>{
+            'size_bytes': 87960000,
+            'reclaimable_bytes': 0,
+            'total_count': 1,
+            'active_count': 1,
+          },
+          'build_cache': <String, dynamic>{
+            'size_bytes': 450000000,
+            'reclaimable_bytes': 450000000,
+            'total_count': 28,
+          },
+          'checked_at': '2026-05-30T12:00:00Z',
+        },
+      );
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(database.close);
+      final overrides = [
+        appDatabaseProvider.overrideWithValue(database),
+        serverConnectionPayloadResolverProvider.overrideWithValue(
+          testServerConnectionPayload,
+        ),
+        sshServiceProvider.overrideWithValue(sshService),
+      ];
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: overrides,
+          child: MaterialApp(
+            home: Scaffold(
+              body: ServerManagementView(server: serverWithCredentials),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(Tab, 'Settings'));
+      await tester.pumpAndSettle();
+
+      final settingsScrollable = find
+          .descendant(
+            of: find.byKey(const Key('server-management-system-tab')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('server-management-docker-storage-section')),
+        260,
+        scrollable: settingsScrollable,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Unused images'), findsOneWidget);
+      expect(find.text('0 B'), findsOneWidget);
+      expect(find.text('Unused image count'), findsOneWidget);
+      expect(find.text('0'), findsOneWidget);
+      expect(find.text('88.0 MB'), findsNothing);
+      expect(find.text('Reclaimable now'), findsOneWidget);
     },
   );
 }
