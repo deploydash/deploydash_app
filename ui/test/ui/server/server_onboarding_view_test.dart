@@ -1079,6 +1079,66 @@ void main() {
     expect(find.text('Choose services'), findsNothing);
   });
 
+  testWidgets('failed setup after a verified handoff adopts the managed key', (
+    tester,
+  ) async {
+    var handoffs = 0;
+    String? handoffUser;
+    String? handoffKey;
+    ServerAuthMethod? handoffMethod;
+    final notifier = _FakeServerNotifier(
+      checkResult: _successfulCheckResult(),
+      setupResult: const <String, dynamic>{'status': 'error'},
+      setupError: 'Setup failed at part3_step11_docker_install',
+      setupErrorPayload: const <String, dynamic>{
+        'code': 'ENGINE_OPERATION_FAILED',
+        'stage': 'execute_operations',
+        'failed_step_id': 'part3_step11_docker_install',
+        'managed_handoff_verified': true,
+        'managed_connection': <String, dynamic>{
+          'username': 'ubuntu',
+          'port': 22,
+        },
+      },
+    );
+    await _pumpOnboarding(
+      tester,
+      serverNotifier: notifier,
+      onSavePendingServer: (draft, result) async => _pendingServer(),
+      onAdoptManagedIdentity:
+          ({
+            required serverId,
+            required sshUser,
+            required authMethod,
+            privateKey,
+            publicKey,
+            managedUserPassword,
+          }) async {
+            handoffs += 1;
+            handoffUser = sshUser;
+            handoffMethod = authMethod;
+            handoffKey = privateKey;
+          },
+    );
+
+    await _fillCredentialForm(tester);
+    await tester.tap(find.byKey(const Key('server-check-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('server-save-button')));
+    await tester.pumpAndSettle();
+
+    // The bootstrap credential is dead (hardening ran), so the verified
+    // managed identity is persisted for the retry -- but services stay
+    // gated on an actual successful setup.
+    expect(handoffs, 1);
+    expect(handoffUser, 'ubuntu');
+    expect(handoffMethod, ServerAuthMethod.sshKey);
+    expect(handoffKey, isNotNull);
+    expect(handoffKey, isNot(contains('secret')));
+    expect(find.text('Setup needs attention'), findsOneWidget);
+    expect(find.text('Choose services'), findsNothing);
+  });
+
   testWidgets('failed setup retitles the window so automation fails fast', (
     tester,
   ) async {
@@ -2823,6 +2883,44 @@ void main() {
       expect(notifier.setupCalls, 1);
       expect(notifier.lastSetupPassword, 'bootstrap-secret');
       expect(handoffServerId, 'server-pending-1');
+      expect(find.text('Choose services'), findsOneWidget);
+    });
+
+    testWidgets('retry after a verified handoff uses the managed key', (
+      tester,
+    ) async {
+      final notifier = _FakeServerNotifier(
+        setupResult: const <String, dynamic>{'status': 'success'},
+      );
+      const managedPayload = <String, dynamic>{
+        'host': '203.0.113.10',
+        'port': 22,
+        'username': 'ubuntu',
+        'private_key': 'managed-key-material',
+      };
+      await _pumpOnboarding(
+        tester,
+        serverNotifier: notifier,
+        retryServerId: 'server-pending-1',
+        catalogState: pendingCatalog(),
+        resolvePayload: (server) async => managedPayload,
+        onAdoptManagedIdentity:
+            ({
+              required serverId,
+              required sshUser,
+              required authMethod,
+              privateKey,
+              publicKey,
+              managedUserPassword,
+            }) async {},
+      );
+      await tester.pumpAndSettle();
+
+      // Hardening already disabled the bootstrap route: the retry reaches
+      // the host through the persisted managed identity.
+      expect(notifier.setupCalls, 1);
+      expect(notifier.lastSetupPrivateKey, 'managed-key-material');
+      expect(notifier.lastSetupPassword, isNull);
       expect(find.text('Choose services'), findsOneWidget);
     });
 

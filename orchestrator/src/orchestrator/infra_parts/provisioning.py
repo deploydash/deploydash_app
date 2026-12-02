@@ -154,6 +154,20 @@ def setup_server(
         active_connection = dict(bootstrap_connection)
         bootstrap_result = None
         remaining_result = None
+        handoff_connection = None
+
+        def _mark_verified_handoff(result):
+            # Failures after the verified handoff must say so: hardening
+            # already invalidated the bootstrap credential, so a retry can
+            # only reach the host through the managed identity.
+            if handoff_connection is None or not isinstance(result, dict):
+                return result
+            if result.get("status") == "success":
+                return result
+            marked = dict(result)
+            marked["managed_handoff_verified"] = True
+            marked.setdefault("managed_connection", handoff_connection)
+            return marked
 
         if bootstrap_steps:
             bootstrap_result = run_plan_execute(
@@ -212,6 +226,9 @@ def setup_server(
                 **managed_connection,
                 "port": ssh_hardening_result["managed_port"],
             }
+            handoff_connection = build_managed_connection_result(
+                active_connection,
+            )
             ctx.emit_event(
                 emit,
                 "setup_managed_connection_verification_completed",
@@ -235,7 +252,7 @@ def setup_server(
                 emit=emit,
             )
             if not remaining_opened["ok"]:
-                return remaining_opened["error"]
+                return _mark_verified_handoff(remaining_opened["error"])
             remaining_session = remaining_opened["session"]
             remaining_needs_close = True
 
@@ -265,7 +282,7 @@ def setup_server(
                     )
 
         if remaining_result.get("status") != "success":
-            return remaining_result
+            return _mark_verified_handoff(remaining_result)
 
         if bootstrap_steps and "part3" in normalized_parts:
             firewall_result = apply_onboarding_firewall_baseline(
@@ -286,7 +303,7 @@ def setup_server(
                 is_cancelled=is_cancelled,
             )
             if not firewall_result["ok"]:
-                return firewall_result["error"]
+                return _mark_verified_handoff(firewall_result["error"])
 
         setup_result = _merge_plan_execution_results(
             bootstrap_result,
@@ -303,10 +320,12 @@ def setup_server(
                 level="error",
                 data={"code": layout_outcome.code},
             )
-            return ctx.error_result(
-                layout_outcome.code,
-                layout_outcome.message,
-                stage="verify_layout_version",
+            return _mark_verified_handoff(
+                ctx.error_result(
+                    layout_outcome.code,
+                    layout_outcome.message,
+                    stage="verify_layout_version",
+                )
             )
 
         http_settings = dict(CANONICAL_HTTP_SETTINGS)
@@ -326,12 +345,16 @@ def setup_server(
                 f"Mandatory HTTP gateway bootstrap validation failed: {exc}",
                 level="error",
             )
-            return ctx.error_result(
-                "ENGINE_VALIDATION_ERROR",
-                ("Server setup completed but mandatory HTTP gateway bootstrap request is invalid."),
-                stage="setup_http_bootstrap",
-                details=str(exc),
-                extra={"dependency": "http"},
+            return _mark_verified_handoff(
+                ctx.error_result(
+                    "ENGINE_VALIDATION_ERROR",
+                    (
+                        "Server setup completed but mandatory HTTP gateway bootstrap request is invalid."
+                    ),
+                    stage="setup_http_bootstrap",
+                    details=str(exc),
+                    extra={"dependency": "http"},
+                )
             )
 
         http_parts = ["part1", "part2"]
@@ -360,7 +383,7 @@ def setup_server(
             emit=emit,
         )
         if not http_opened["ok"]:
-            return http_opened["error"]
+            return _mark_verified_handoff(http_opened["error"])
 
         http_session = http_opened["session"]
         try:
@@ -404,19 +427,21 @@ def setup_server(
                     "failed_step_id": http_result.get("failed_step_id"),
                 },
             )
-            return ctx.error_result(
-                "ENGINE_DEPENDENCY_ERROR",
-                ("Server setup completed but mandatory HTTP gateway bootstrap failed."),
-                stage="setup_http_bootstrap",
-                details=http_result.get("msg"),
-                extra={
-                    "dependency": "http",
-                    "dependency_code": http_result.get("code"),
-                    "dependency_failed_step_id": http_result.get(
-                        "failed_step_id",
-                    ),
-                    "dependency_details": http_result.get("details"),
-                },
+            return _mark_verified_handoff(
+                ctx.error_result(
+                    "ENGINE_DEPENDENCY_ERROR",
+                    ("Server setup completed but mandatory HTTP gateway bootstrap failed."),
+                    stage="setup_http_bootstrap",
+                    details=http_result.get("msg"),
+                    extra={
+                        "dependency": "http",
+                        "dependency_code": http_result.get("code"),
+                        "dependency_failed_step_id": http_result.get(
+                            "failed_step_id",
+                        ),
+                        "dependency_details": http_result.get("details"),
+                    },
+                )
             )
 
         ctx.emit_event(

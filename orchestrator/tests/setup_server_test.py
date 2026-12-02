@@ -847,6 +847,7 @@ class TestSetupServer(unittest.TestCase):
         self.assertEqual(result["code"], "ENGINE_OPERATION_FAILED")
         self.assertEqual(result["failed_step_id"], "part1_step1_system_update")
         self.assertEqual(mock_create_runtime_session.call_count, 1)
+        self.assertNotIn("managed_handoff_verified", result)
 
     @patch("orchestrator.infra_parts.provisioning.verify_runtime_session_connection")
     @patch("engine.create_runtime_session")
@@ -884,6 +885,75 @@ class TestSetupServer(unittest.TestCase):
         self.assertEqual(result["status"], "error")
         self.assertEqual(result["code"], "ENGINE_CONNECTION_ERROR")
         self.assertEqual(result["msg"], "managed login failed")
+        self.assertNotIn("managed_handoff_verified", result)
+
+    @patch("orchestrator.infra_parts.provisioning.apply_verified_onboarding_ssh_hardening")
+    @patch("orchestrator.infra_parts.provisioning.verify_runtime_session_connection")
+    @patch("orchestrator.infra_parts.provisioning.run_plan_execute")
+    @patch("engine.create_runtime_session")
+    def test_setup_server_failure_after_handoff_carries_managed_identity(
+        self,
+        mock_create_runtime_session,
+        mock_run_plan_execute,
+        mock_verify,
+        mock_hardening,
+    ):
+        """A remaining-steps failure still reports the verified handoff.
+
+        Hardening already invalidated the bootstrap credential, so the
+        desktop must persist the managed identity to retry at all.
+        """
+        host = _full_facts_host()
+        mock_create_runtime_session.side_effect = [
+            _FakeSession(host),
+            _FakeSession(host),
+        ]
+        mock_verify.return_value = {"ok": True}
+        mock_hardening.return_value = {"ok": True, "managed_port": 2222}
+        mock_run_plan_execute.side_effect = [
+            {
+                "status": "success",
+                "msg": "Server ownership bootstrap completed",
+                "code": "OK",
+                "completed_step_ids": ["part1_step1_system_update"],
+                "scheduled_action_ids": [],
+                "completed_action_ids": [],
+                "logs": [],
+            },
+            {
+                "status": "error",
+                "code": "ENGINE_OPERATION_FAILED",
+                "msg": "Setup failed at part3_step11_docker_install",
+                "stage": "execute_operations",
+                "failed_step_id": "part3_step11_docker_install",
+            },
+        ]
+
+        payload = json.dumps(
+            _with_setup_contract(
+                {
+                    "action": "run_workflow",
+                    "workflow_id": "setup",
+                    "operation_id": "run",
+                    "ip": "1.2.3.4",
+                    "username": "root",
+                    "password": "secret",
+                    "parts": ["part1", "part3"],
+                    "dry_run": False,
+                }
+            )
+        )
+        result = json.loads(handle_request(payload))
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["code"], "ENGINE_OPERATION_FAILED")
+        self.assertEqual(result["failed_step_id"], "part3_step11_docker_install")
+        self.assertTrue(result["managed_handoff_verified"])
+        self.assertEqual(
+            result["managed_connection"],
+            {"username": "ubuntu", "port": 2222},
+        )
+        self.assertNotIn("private_key", json.dumps(result))
 
     @patch("orchestrator.infra_parts.provisioning.apply_verified_onboarding_ssh_hardening")
     @patch("orchestrator.infra_parts.provisioning.verify_runtime_session_connection")
@@ -926,6 +996,7 @@ class TestSetupServer(unittest.TestCase):
         self.assertEqual(result["status"], "error")
         self.assertEqual(result["code"], "ENGINE_RUNTIME_ERROR")
         self.assertEqual(result["msg"], "hardening failed")
+        self.assertNotIn("managed_handoff_verified", result)
 
     @patch("orchestrator.infra_parts.provisioning.apply_verified_onboarding_ssh_hardening")
     @patch("orchestrator.infra_parts.provisioning.verify_runtime_session_connection")
@@ -966,7 +1037,17 @@ class TestSetupServer(unittest.TestCase):
         )
         result = json.loads(handle_request(payload))
 
-        self.assertEqual(result, reopen_error)
+        # The opener's error still surfaces, annotated with the verified
+        # handoff: hardening already ran, so retry needs the managed
+        # identity rather than the bootstrap credential.
+        self.assertEqual(
+            result,
+            {
+                **reopen_error,
+                "managed_handoff_verified": True,
+                "managed_connection": {"username": "ubuntu", "port": 2222},
+            },
+        )
 
     @patch("orchestrator.infra_parts.provisioning.apply_verified_onboarding_ssh_hardening")
     @patch("orchestrator.infra_parts.provisioning.verify_runtime_session_connection")

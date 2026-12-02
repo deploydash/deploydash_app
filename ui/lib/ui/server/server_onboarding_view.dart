@@ -620,6 +620,39 @@ class _ServerOnboardingViewState extends ConsumerState<ServerOnboardingView> {
     }
   }
 
+  /// Persists the verified managed identity when setup fails after handoff.
+  ///
+  /// Hardening already invalidated the bootstrap credential, so without this
+  /// a retry cannot reach the host at all. Services stay gated on an actual
+  /// successful setup: this only keeps the retry route alive.
+  Future<void> _adoptVerifiedHandoffOnFailure({
+    required ServerState setupState,
+    required ServerDraft managedDraft,
+    required String pendingServerId,
+  }) async {
+    if (setupState.errorPayload?['managed_handoff_verified'] != true) {
+      return;
+    }
+    final managedConnection = mapFrom(
+      setupState.errorPayload?['managed_connection'],
+    );
+    final savedDraft = buildSavedManagedDraft(
+      managedDraft: managedDraft,
+      managedConnectionResult: managedConnection.isEmpty
+          ? null
+          : managedConnection,
+      managedUserPassword: null,
+    );
+    await widget.onAdoptManagedIdentity(
+      serverId: pendingServerId,
+      sshUser: savedDraft.sshUser,
+      authMethod: savedDraft.authMethod,
+      privateKey: savedDraft.privateKey,
+      publicKey: savedDraft.publicKey,
+      managedUserPassword: savedDraft.managedUserPassword,
+    );
+  }
+
   /// Provisions [draft] and pivots the early-saved record to the verified
   /// managed identity. Shared by the first setup run and every retry.
   Future<void> _provisionAndAdopt({
@@ -670,6 +703,11 @@ class _ServerOnboardingViewState extends ConsumerState<ServerOnboardingView> {
         // The record stays setup-incomplete even when the failure names no
         // checkpoint: count the run, not just the mappable step.
         _analyticsService.trackSetupIncomplete(attempt: _setupAttempt);
+        await _adoptVerifiedHandoffOnFailure(
+          setupState: setupState,
+          managedDraft: managedDraft,
+          pendingServerId: pendingServerId,
+        );
         if (!mounted) {
           return;
         }
