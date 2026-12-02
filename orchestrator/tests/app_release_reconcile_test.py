@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from engine import handle_request
 from orchestrator.app_release_runtime import release_entry_from_config
-from orchestrator.app_runtime_parts import release_lifecycle as engine_app_ops
+from orchestrator.app_runtime_parts import release_reconcile as engine_app_ops
 from tests.app_release_support import (
     AppReleaseFlowTestCase,
     append_or_replace_release,

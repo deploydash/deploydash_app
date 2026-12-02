@@ -11,4 +11,5 @@ from .app_runtime_parts._shared import *
 from .app_runtime_parts.command_execution import *
 from .app_runtime_parts.deployment import *
 from .app_runtime_parts.release_lifecycle import *
+from .app_runtime_parts.release_reconcile import *
 from .app_runtime_parts.runtime_operations import *
