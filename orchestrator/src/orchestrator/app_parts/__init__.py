@@ -307,6 +307,14 @@ OPERATIONS = {
             },
         ),
     },
+    "reconcile": {
+        "id": "reconcile",
+        "label": "Reconcile interrupted release",
+        "description": "Converge releases left behind by an interrupted deploy to a terminal state, or report them uncertain",
+        "params_schema": _params_schema(
+            required_settings=_RUNTIME_REQUIRED_SETTINGS,
+        ),
+    },
     "sqlite_volume_ensure": {
         "id": "sqlite_volume_ensure",
         "label": "Ensure SQLite volume",

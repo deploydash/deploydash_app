@@ -110,7 +110,7 @@ def _prepare_runtime_operation(
         ],
         "has_previous_live_route": False,
     }
-    if not dry_run:
+    if not dry_run or operation_id == "reconcile":
         opened = ctx.open_runtime_session(
             ip=ip,
             username=username,
@@ -123,6 +123,25 @@ def _prepare_runtime_operation(
         if not opened["ok"]:
             return opened["error"]
         session = opened["session"]
+        if operation_id == "reconcile":
+            try:
+                return _execute_release_reconcile(
+                    ctx,
+                    session=session,
+                    app_config=app_config,
+                    emit=emit,
+                    dry_run=dry_run,
+                )
+            finally:
+                close_result = session.close()
+                disconnect_error = close_result.get("disconnect_error")
+                if disconnect_error:
+                    ctx.emit_event(
+                        emit,
+                        "connection_disconnect_error",
+                        disconnect_error,
+                        level="warning",
+                    )
         if operation_id == "list_releases":
             try:
                 manifest = _load_release_manifest(ctx, session.host, app_config)

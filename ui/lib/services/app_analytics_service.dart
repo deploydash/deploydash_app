@@ -1565,6 +1565,7 @@ const Map<String, Set<String>> knownEngineWorkflowOperations = {
     'exec',
     'list_releases',
     'prepare_key',
+    'reconcile',
     'resource_usage',
     'rollback',
     'run',
