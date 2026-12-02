@@ -349,7 +349,7 @@ class _RuntimeLogSummaryState extends ConsumerState<_RuntimeLogSummary> {
                 // holds text, and identical label+hint text double-announces.
                 labelText: 'Filter logs by keyword',
                 prefixIcon: const Icon(Icons.search),
-                suffixIcon: _filter.trim().isEmpty
+                suffixIcon: _filter.isEmpty
                     ? null
                     : IconButton(
                         onPressed: () {
@@ -554,7 +554,7 @@ class _DeploymentLogSummaryState extends ConsumerState<_DeploymentLogSummary> {
                 // holds text, and identical label+hint text double-announces.
                 labelText: 'Filter deployment logs by keyword',
                 prefixIcon: const Icon(Icons.search),
-                suffixIcon: _filter.trim().isEmpty
+                suffixIcon: _filter.isEmpty
                     ? null
                     : IconButton(
                         onPressed: () {

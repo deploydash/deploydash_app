@@ -276,6 +276,47 @@ void main() {
       expect(hasNamedFilterField('Filter logs by keyword'), isTrue);
     });
 
+    testWidgets('Log filters offer clear for whitespace-only input', (
+      WidgetTester tester,
+    ) async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(() async {
+        await database.close();
+      });
+      await pumpProjectWorkspace(
+        tester,
+        database: database,
+        overrides: [
+          selectedProjectProvider.overrideWithValue(selectedProject),
+          selectedServerProvider.overrideWithValue(serverWithDatabaseEnabled),
+          sshServiceProvider.overrideWithValue(RuntimeWorkflowSshService()),
+        ],
+      );
+      await openProjectWorkspaceDestination(tester, 'log');
+      await tester.tap(find.widgetWithText(Tab, 'Deployment log'));
+      await tester.pumpAndSettle();
+
+      // Whitespace filters nothing, but the field is not empty: without the
+      // clear button the text is stranded (PR #119 review).
+      final field = find.byKey(const Key('deployment-log-filter-field'));
+      await tester.enterText(field, '   ');
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: field, matching: find.byIcon(Icons.clear)),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.widgetWithText(Tab, 'Web app runtime'));
+      await tester.pumpAndSettle();
+      final runtimeField = find.byKey(const Key('log-filter-field'));
+      await tester.enterText(runtimeField, '   ');
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: runtimeField, matching: find.byIcon(Icons.clear)),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('Runtime fetch and live stream toggle update runtime status', (
       WidgetTester tester,
     ) async {
