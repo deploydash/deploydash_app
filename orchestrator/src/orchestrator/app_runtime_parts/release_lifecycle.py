@@ -2254,8 +2254,10 @@ def _execute_release_rollback(
 def _read_caddy_route_target(ctx, session, app_config, *, emit=None):
     """Current Caddy upstream container for this project.
 
-    Returns (target, error): target is None when no route file exists,
-    and error is set only when a route exists but cannot be read or parsed.
+    Returns (target, error, retryable): target is None when no route file
+    exists; error is set when the route cannot be determined, with
+    retryable telling a transient read failure (worth retrying) apart
+    from a deterministically unknown route (report, do not act).
     """
     quoted_snippet_path = shlex.quote(app_config.caddy_snippet_path)
     command = (
@@ -2277,19 +2279,19 @@ def _read_caddy_route_target(ctx, session, app_config, *, emit=None):
         allow_failure=True,
     )
     if not result["ok"]:
-        return None, result.get("details") or "remote command failed"
+        return None, result.get("details") or "remote command failed", True
     for raw_line in getattr(result["output"], "stdout_lines", None) or []:
         line = str(raw_line).strip()
         if line == "RECONCILE_ROUTE=missing":
-            return None, None
+            return None, None, False
         if line == "RECONCILE_ROUTE=unparseable":
-            return None, "route snippet has no reverse_proxy upstream"
+            return None, "route snippet has no reverse_proxy upstream", False
         if line.startswith("RECONCILE_ROUTE="):
             target = line[len("RECONCILE_ROUTE=") :].strip()
             if target:
-                return target, None
-            return None, "route target is empty"
-    return None, "route target missing from command output"
+                return target, None, False
+            return None, "route target is empty", False
+    return None, "route target missing from command output", True
 
 
 def _execute_release_reconcile(
@@ -2365,7 +2367,16 @@ def _execute_release_reconcile(
             route_verified=None,
         )
 
-    route_target, route_error = _read_caddy_route_target(ctx, session, app_config, emit=emit)
+    route_target, route_error, route_retryable = _read_caddy_route_target(
+        ctx, session, app_config, emit=emit
+    )
+    if route_error is not None and route_retryable:
+        return ctx.error_result(
+            "ENGINE_RUNTIME_ERROR",
+            "Could not read the live route for reconciliation.",
+            stage="execute_runtime_operation",
+            details=route_error,
+        )
     if route_error is not None:
         return _response(
             "uncertain",

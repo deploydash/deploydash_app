@@ -90,7 +90,7 @@ class TestReleaseReconcile(AppReleaseFlowTestCase):
         def fake_read_route(ctx, session, app_config, **kwargs):
             if route_target == "__unset__":
                 raise AssertionError("route must not be read on this path")
-            return route_target, None
+            return route_target, None, False
 
         patches = [
             patch.object(
@@ -316,6 +316,29 @@ class TestReleaseReconcile(AppReleaseFlowTestCase):
         self.assertEqual(observed["removed"], [])
         self.assertEqual(observed["manifest_writes"], [])
         self.assertEqual(observed["restored_routes"], [])
+
+    def test_transient_route_read_failure_is_an_error(self):
+        manifest, _previous_live, _candidate = self._manifest_with_candidate()
+        with (
+            patch.object(
+                engine_app_ops,
+                "_load_release_manifest",
+                return_value=manifest,
+            ),
+            patch.object(
+                engine_app_ops,
+                "_read_caddy_route_target",
+                return_value=(None, "ssh flaked", True),
+            ),
+        ):
+            result = engine_app_ops._execute_release_reconcile(
+                self.ctx,
+                session=self.session,
+                app_config=self.app_config,
+            )
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["code"], "ENGINE_RUNTIME_ERROR")
 
     def test_unreadable_manifest_is_an_error(self):
         with patch.object(
