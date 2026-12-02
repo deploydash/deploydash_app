@@ -63,11 +63,16 @@ extension _ServicesTabStatusOperations on _ServicesTabState {
                   ContainerRuntimeEffectiveStatus.provisioning ||
               runtimeStatus.effectiveStatus ==
                   ContainerRuntimeEffectiveStatus.restarting;
+          // Busy spans the whole settle: releasing it between probes would
+          // let a second operation stack onto the still-settling refresh.
+          final willRetry =
+              transitional && attempt < _webStatusSettleMaxAttempts;
           _patchService(
             'proxy',
-            (service) => service.copyWith(status: runtimeStatus, isBusy: false),
+            (service) =>
+                service.copyWith(status: runtimeStatus, isBusy: willRetry),
           );
-          if (!transitional || attempt >= _webStatusSettleMaxAttempts) {
+          if (!willRetry) {
             return;
           }
           await Future<void>.delayed(_webStatusSettleInterval);

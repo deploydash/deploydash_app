@@ -1683,6 +1683,7 @@ def run_server_tooling_update_operation(
             if reconcile_error is not None:
                 return reconcile_error
             ledger = reconciled
+            result["software_ledger"] = reconciled
         return result
     finally:
         close_result = session.close()
@@ -1823,7 +1824,7 @@ def run_server_tooling_rollback_operation(
             selected_component_id,
             action="rollback",
             status="success",
-            installed_version=str(ledger_record.get("previous_version", "")).strip(),
+            installed_version=str(ledger_record.get("previous_version") or "").strip(),
             rollback_path=rollback_path,
         )
         ledger_write_result = _write_remote_software_ledger(
@@ -1916,6 +1917,7 @@ def run_server_tooling_rollback_operation(
             if reconcile_error is not None:
                 return reconcile_error
             ledger = reconciled
+            response["software_ledger"] = reconciled
         return response
     finally:
         close_result = session.close()
