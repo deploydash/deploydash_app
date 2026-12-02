@@ -455,6 +455,21 @@ extension _AppDeploymentRuntimeMethods on _AppDeploymentSummaryState {
       _runtimeActionInFlightByProject[project.id] = true;
     });
     try {
+      // Automatic selection omits the optional field: the engine rejects
+      // an explicit null before it can switch traffic.
+      final rollbackParams = <String, dynamic>{
+        'dry_run': false,
+        'settings': await _buildWorkflowSettings(
+          project: project,
+          branch: branch,
+          appPort: appPort,
+          selectedRepository: selectedRepository,
+          domain: domain,
+        ),
+      };
+      if (releaseId != null) {
+        rollbackParams['release_id'] = releaseId;
+      }
       final journaled = await _runJournaledProjectWorkflow(
         ref: ref,
         project: project,
@@ -464,17 +479,7 @@ extension _AppDeploymentRuntimeMethods on _AppDeploymentSummaryState {
         workflowId: 'app',
         operationId: 'rollback',
         connection: connection,
-        params: {
-          'dry_run': false,
-          if (releaseId != null) 'release_id': releaseId,
-          'settings': await _buildWorkflowSettings(
-            project: project,
-            branch: branch,
-            appPort: appPort,
-            selectedRepository: selectedRepository,
-            domain: domain,
-          ),
-        },
+        params: rollbackParams,
       );
       final response = journaled.response;
       if (!mounted) {

@@ -7,14 +7,11 @@ import 'package:ui/data/local/app_preferences_repository.dart';
 import 'package:ui/data/local/app_release_repository.dart';
 import 'package:ui/data/local/project_repository.dart';
 import 'package:ui/data/local/server_credential_repository.dart';
-import 'package:ui/data/local/server_repository.dart';
-import 'package:ui/models/result.dart';
 import 'package:ui/providers/desktop_startup_provider.dart';
 import 'package:ui/providers/recovery_reconciliation_provider.dart';
 import 'package:ui/providers/server_provider.dart';
 import 'package:ui/providers/shell_terminal_provider.dart';
 import 'package:ui/services/app_analytics_service.dart';
-import 'package:ui/services/ssh_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
