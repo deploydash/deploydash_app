@@ -398,6 +398,11 @@ class _ServerOnboardingViewState extends ConsumerState<ServerOnboardingView> {
               SelectableText('Saved fingerprint: $oldFingerprint'),
               const SizedBox(height: 8),
               SelectableText('New fingerprint: $newFingerprint'),
+              if (oldFingerprint == hostKeyFingerprintUnavailable ||
+                  newFingerprint == hostKeyFingerprintUnavailable) ...[
+                const SizedBox(height: 12),
+                SelectableText(hostKeyUnavailableFingerprintGuidance()),
+              ],
             ],
           ),
         );

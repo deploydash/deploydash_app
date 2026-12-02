@@ -14,7 +14,9 @@ import 'package:ui/models/app_user_attribute.dart';
 import 'package:ui/providers/telemetry_settings_provider.dart';
 import 'package:ui/services/app_analytics_service.dart';
 import 'package:ui/services/managed_ssh_key_service.dart';
+import 'package:ui/ui/server/server_onboarding_security.dart';
 import 'package:ui/ui/server/server_onboarding_view.dart';
+import 'package:ui/ui/server/server_onboarding_view_logic.dart';
 import 'package:ui/ui/system/app_forms.dart';
 import 'package:ui/ui/system/app_window_title.dart';
 
@@ -2321,6 +2323,71 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('host key dialog shows the fingerprints from the check', (
+    tester,
+  ) async {
+    final notifier = _FakeServerNotifier(
+      checkError: 'SSH host key mismatch detected.',
+      checkErrorPayload: const <String, dynamic>{
+        'host_key_confirmation_required': true,
+        'host_key_mismatch': <String, dynamic>{
+          'host': '203.0.113.10',
+          'port': 22,
+          'old_fingerprint': 'SHA256:savedidentity',
+          'new_fingerprint': 'SHA256:replacementidentity',
+        },
+      },
+      refreshHostKeyResult: true,
+    );
+    await _pumpOnboarding(tester, serverNotifier: notifier);
+
+    await _fillCredentialForm(tester);
+    await tester.tap(find.byKey(const Key('server-check-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('server-accept-host-key-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Confirm this server change'), findsOneWidget);
+    expect(
+      find.text('Saved fingerprint: SHA256:savedidentity'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('New fingerprint: SHA256:replacementidentity'),
+      findsOneWidget,
+    );
+    expect(find.text(hostKeyUnavailableFingerprintGuidance()), findsNothing);
+  });
+
+  testWidgets('host key dialog guides verification without fingerprints', (
+    tester,
+  ) async {
+    final notifier = _FakeServerNotifier(
+      checkError: 'SSH host key mismatch detected.',
+      refreshHostKeyResult: true,
+    );
+    await _pumpOnboarding(tester, serverNotifier: notifier);
+
+    await _fillCredentialForm(tester);
+    await tester.tap(find.byKey(const Key('server-check-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('server-accept-host-key-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Confirm this server change'), findsOneWidget);
+    expect(
+      find.text('Saved fingerprint: $hostKeyFingerprintUnavailable'),
+      findsOneWidget,
+    );
+    expect(find.text(hostKeyUnavailableFingerprintGuidance()), findsOneWidget);
+    // The operator may have verified out of band; blocking Continue would
+    // strand them with no way forward.
+    final confirmButton = tester.widget<FilledButton>(
+      find.byKey(const Key('server-host-key-change-confirm-button')),
+    );
+    expect(confirmButton.onPressed, isNotNull);
   });
 
   testWidgets('host key mismatch opens confirmation modal and retries check', (

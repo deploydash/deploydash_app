@@ -102,6 +102,15 @@ void main() {
     );
   });
 
+  test('missing fingerprints point the operator at the administrator', () {
+    expect(
+      hostKeyUnavailableFingerprintGuidance(),
+      'Deploy Dash could not read one of these fingerprints. Ask the person '
+      'who manages this server for its SSH host key fingerprint and compare '
+      'it before continuing.',
+    );
+  });
+
   test('setup failure summary turns infrastructure failures into actions', () {
     expect(
       onboardingSetupFailureSummary(

@@ -353,6 +353,7 @@ def _open_runtime_session(
                 host=ip,
                 port=port,
                 known_hosts_file=known_hosts_file,
+                error=exc,
             )
             msg = _friendly_connect_error_message(ctx, raw_message)
             ctx.emit_event(emit, "connection_error", msg, level="error")

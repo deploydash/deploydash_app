@@ -29,6 +29,12 @@ bool hasHostKeyMismatch(ServerState state) {
   return false;
 }
 
+/// What an unreported fingerprint reads as in the host-key dialog.
+///
+/// One owner for the literal: the details builder writes it and the dialog
+/// compares against it to decide whether verification guidance is needed.
+const String hostKeyFingerprintUnavailable = 'Not available';
+
 /// What the two fingerprints are, for the host-key confirmation dialog.
 ///
 /// A record rather than a `Map<String, String>`: every field is present by
@@ -48,7 +54,7 @@ hostKeyConfirmationDetails(
   final mismatch = mapFrom(raw);
   String fingerprint(String key) {
     final value = mismatch[key]?.toString().trim() ?? '';
-    return value.isEmpty ? 'Not available' : value;
+    return value.isEmpty ? hostKeyFingerprintUnavailable : value;
   }
 
   return (

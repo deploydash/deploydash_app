@@ -352,6 +352,54 @@ class TestSSHConnectivity(unittest.TestCase):
         self.assertIn("identity looks different", result["msg"])
         self.assertIn("host_key_mismatch", result)
 
+    @patch("engine.create_runtime_session")
+    @patch("engine.engine_runtime_common.subprocess.run")
+    def test_handle_request_check_reports_handshake_fingerprints_without_binaries(
+        self,
+        mock_subprocess_run,
+        mock_create_runtime_session,
+    ):
+        # The installed app cannot assume workstation SSH tools exist: the
+        # failed handshake already carries both keys, so the payload must
+        # not need ssh-keygen or ssh-keyscan to name them.
+        mock_subprocess_run.side_effect = FileNotFoundError("ssh-keygen")
+        cause = Exception("Host key for 1.2.3.4 does not match.")
+        cause.got_key = SimpleNamespace(asbytes=lambda: b"got-raw")
+        cause.expected_key = SimpleNamespace(asbytes=lambda: b"expected-raw")
+        try:
+            try:
+                raise cause
+            except Exception as chained:
+                raise ConnectError(
+                    "SSH host key error (Host key for 1.2.3.4 does not match.)",
+                ) from chained
+        except ConnectError as caught:
+            mismatch = caught
+        mock_create_runtime_session.side_effect = mismatch
+
+        payload = json.dumps(
+            {
+                "action": "run_workflow",
+                "workflow_id": "server",
+                "operation_id": "check",
+                "ip": "1.2.3.4",
+                "username": "user",
+                "password": "pwd",
+            }
+        )
+        result = json.loads(handle_request(payload))
+
+        self.assertEqual(result["status"], "error")
+        self.assertTrue(result["host_key_confirmation_required"])
+        self.assertEqual(
+            result["host_key_mismatch"]["old_fingerprint"],
+            "SHA256:bDlDjl2mKfkBc1Pc35xHt5UjaczTd+GFMgSlZIMxYOM",
+        )
+        self.assertEqual(
+            result["host_key_mismatch"]["new_fingerprint"],
+            "SHA256:qdRodMJfPYNdmGnqF0+cRKRPVfYsgCCzDQZKQhNP4FE",
+        )
+
     @patch("engine.engine_runtime_common.subprocess.run")
     def test_handle_request_refresh_server_host_key_success(self, mock_subprocess_run):
         payload = json.dumps(
