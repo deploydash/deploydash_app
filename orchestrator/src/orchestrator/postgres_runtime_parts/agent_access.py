@@ -455,8 +455,14 @@ _PSQL_STATUS_LINES = frozenset({"BEGIN", "COMMIT", "ROLLBACK", "START TRANSACTIO
 def _postgres_without_status_lines(lines):
     """Drop leading and trailing whole-line psql status output.
 
+    Only inside a transaction block: every caller wraps its query in
+    BEGIN/ROLLBACK, so noise always starts with BEGIN, while status-looking
+    rows without it are query data and must survive.
+
     Keeps at least one line: a lone status-looking row is data, not noise.
     """
+    if not lines or lines[0].strip() != "BEGIN":
+        return lines
     start, end = 0, len(lines)
     while start + 1 < end and lines[start].strip() in _PSQL_STATUS_LINES:
         start += 1

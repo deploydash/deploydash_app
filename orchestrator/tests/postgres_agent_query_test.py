@@ -232,6 +232,19 @@ class TestPostgresAgentQuery(PostgresHelpersTestCase):
             [],
         )
 
+    def test_status_strip_only_runs_inside_a_transaction_block(self):
+        strip = engine_postgres_ops._postgres_without_status_lines
+        # Transaction noise always starts with BEGIN; status-looking rows
+        # without it are query data and must survive (PR #120 review).
+        self.assertEqual(
+            strip(["BEGIN", "SET", "SET", "id,email", "ROLLBACK"]),
+            ["id,email"],
+        )
+        self.assertEqual(strip(["SET", "active"]), ["SET", "active"])
+        self.assertEqual(strip(["name", "SET"]), ["name", "SET"])
+        self.assertEqual(strip(["BEGIN"]), ["BEGIN"])
+        self.assertEqual(strip([]), [])
+
 
 if __name__ == "__main__":
     unittest.main()
