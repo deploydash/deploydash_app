@@ -4,6 +4,7 @@ import 'package:ui/ui/system/app_window_title.dart';
 import 'package:ui/data/local/app_database.dart';
 import 'package:ui/data/local/app_preferences_repository.dart';
 import 'package:ui/data/local/project_repository.dart';
+import 'package:ui/data/local/server_credential_repository.dart';
 import 'package:ui/models/app_user_attribute.dart';
 import 'package:ui/models/result.dart';
 import 'package:ui/main.dart';
@@ -757,6 +758,137 @@ void main() {
     setupGate.complete();
     await tester.pumpAndSettle();
     expect(find.text('Choose services'), findsOneWidget);
+  });
+
+  testWidgets('add-server wizard survives a catalog loading window', (
+    WidgetTester tester,
+  ) async {
+    final catalogNotifier = _FakeServerCatalogNotifier(
+      _seedServerCatalogState(),
+    );
+    await _pumpShellPage(
+      tester,
+      withServer: true,
+      route: const DesktopRoute.onboarding(),
+      serverCatalogNotifier: catalogNotifier,
+    );
+
+    await tester.enterText(
+      find.byKey(const Key('server-name-field')),
+      'Second server',
+    );
+    catalogNotifier.setLoading(true);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(
+      find.byKey(const Key('server-onboarding-additional')),
+      findsOneWidget,
+      reason: 'a save or reload must not unmount the wizard mid-flow',
+    );
+    catalogNotifier.setLoading(false);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(
+      find.byKey(const Key('server-onboarding-additional')),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<EditableText>(
+            find.descendant(
+              of: find.byKey(const Key('server-name-field')),
+              matching: find.byType(EditableText),
+            ),
+          )
+          .controller
+          .text,
+      'Second server',
+    );
+  });
+
+  testWidgets('second-server finish setup reaches service selection', (
+    WidgetTester tester,
+  ) async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+    final setupGate = Completer<void>();
+    final serverNotifier = _CheckAndSetupServerNotifier(setupGate: setupGate);
+    final catalogNotifier = _FakeServerCatalogNotifier(
+      _seedServerCatalogState(),
+    );
+    await _pumpShellPage(
+      tester,
+      withServer: true,
+      database: database,
+      route: const DesktopRoute.onboarding(),
+      serverNotifier: serverNotifier,
+      serverCatalogNotifier: catalogNotifier,
+      settle: false,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const Key('server-name-field')),
+      'Second server',
+    );
+    await tester.enterText(
+      find.byKey(const Key('server-host-field')),
+      '203.0.113.20',
+    );
+    await tester.enterText(find.byKey(const Key('server-port-field')), '22');
+    await tester.enterText(
+      find.byKey(const Key('server-user-field')),
+      'ubuntu',
+    );
+    await tester.enterText(
+      find.byKey(const Key('server-password-field')),
+      'secret',
+    );
+    await tester.tap(find.byKey(const Key('server-check-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Review server details'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('server-save-button')));
+    for (var i = 0; i < 50 && serverNotifier.setupCalls == 0; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(serverNotifier.setupCalls, 1);
+    expect(find.text('Setting up server'), findsOneWidget);
+
+    // A catalog loading window mid-setup (the save's own flip on a real
+    // database, a reload) must not drop the wizard back to a blank
+    // Server details form.
+    catalogNotifier.setLoading(true);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(
+      find.byKey(const Key('server-onboarding-additional')),
+      findsOneWidget,
+    );
+    expect(find.text('Setting up server'), findsOneWidget);
+    catalogNotifier.setLoading(false);
+    await tester.pump(const Duration(milliseconds: 100));
+
+    setupGate.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Choose services'), findsOneWidget);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(ShellPage)),
+    );
+    final servers = container.read(serverCatalogProvider).servers;
+    expect(servers, hasLength(2));
+    final second = servers.firstWhere(
+      (server) => server.host == '203.0.113.20',
+    );
+    expect(
+      container.read(serverCatalogProvider).pendingSetupServerIds,
+      isNot(contains(second.id)),
+    );
+    final first = servers.firstWhere((server) => server.id != second.id);
+    expect(first.host, '203.0.113.10');
+    final stored = await ServerRepository(
+      database,
+      ServerCredentialRepository(database),
+    ).listServers();
+    expect(stored.map((server) => server.host), ['203.0.113.20']);
   });
 
   testWidgets('an explicit add-server opening wins during a fresh setup', (
@@ -1911,6 +2043,38 @@ class _FakeSetupServerNotifier extends ServerNotifier {
     List<String>? parts,
     Map<String, dynamic>? settings,
   }) async {}
+}
+
+class _CheckAndSetupServerNotifier extends _FakeCheckingServerNotifier {
+  _CheckAndSetupServerNotifier({this.setupGate});
+
+  final Completer<void>? setupGate;
+
+  int setupCalls = 0;
+
+  @override
+  Future<void> setupServer({
+    required String host,
+    int port = 22,
+    required String username,
+    String? password,
+    String? privateKey,
+    Map<String, dynamic>? managedConnection,
+    List<String>? parts,
+    Map<String, dynamic>? settings,
+    bool dryRun = false,
+  }) async {
+    setupCalls += 1;
+    final setupGate = this.setupGate;
+    if (setupGate != null) {
+      state = state.copyWith(isLoading: true, taskType: ServerTaskType.setup);
+      await setupGate.future;
+    }
+    state = state.copyWith(
+      isLoading: false,
+      setupResult: const <String, dynamic>{'status': 'success'},
+    );
+  }
 }
 
 class _PendingSetupServerNotifier extends ServerNotifier {
