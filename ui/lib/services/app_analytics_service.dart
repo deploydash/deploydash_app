@@ -1625,6 +1625,7 @@ const Map<String, Set<String>> knownEngineWorkflowOperations = {
     'project_list_tables',
     'project_normalize_database',
     'project_rotate_password',
+    'restore_reconcile',
     'restore_run_now',
     'run',
     'service_configure',

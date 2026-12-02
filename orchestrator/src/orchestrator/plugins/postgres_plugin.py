@@ -90,6 +90,7 @@ def build_plugin(
         "backup_backlog_report": _project("backup_backlog_report"),
         "backup_backlog_cleanup": _project("backup_backlog_cleanup"),
         "restore_run_now": _project("restore_run_now"),
+        "restore_reconcile": _project("restore_reconcile"),
         "import_local_sql": _project("import_local_sql"),
     }
 

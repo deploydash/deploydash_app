@@ -45,6 +45,7 @@ _PROJECT_OPERATION_HANDLERS = {
     "backup_backlog_report": handle_backup_operation,
     "backup_backlog_cleanup": handle_backup_operation,
     "restore_run_now": handle_backup_operation,
+    "restore_reconcile": handle_backup_operation,
     "import_local_sql": handle_local_sql_import,
 }
 
@@ -92,7 +93,10 @@ def run_project_operation(
     # project_delete and project_normalize_database dry runs read live
     # state, so they need a session and credentials like an execute does;
     # every other dry run stays offline.
-    if (not dry_run or operation_id in ("project_delete", "project_normalize_database")) and (
+    if (
+        not dry_run
+        or operation_id in ("project_delete", "project_normalize_database", "restore_reconcile")
+    ) and (
         not isinstance(postgres_config.superuser_password, str)
         or not postgres_config.superuser_password.strip()
     ):
@@ -112,7 +116,11 @@ def run_project_operation(
             stage="validate_request",
         )
 
-    if dry_run and operation_id not in ("project_delete", "project_normalize_database"):
+    if dry_run and operation_id not in (
+        "project_delete",
+        "project_normalize_database",
+        "restore_reconcile",
+    ):
         response = {
             "status": "success",
             "code": "OK",
