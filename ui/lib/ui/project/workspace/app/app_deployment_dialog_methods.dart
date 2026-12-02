@@ -298,11 +298,10 @@ extension _AppDeploymentDialogMethods on _AppDeploymentSummaryState {
   }
 
   bool _isValidDomain(String value) {
-    final candidate = value.trim().toLowerCase();
-    if (candidate.isEmpty || candidate == 'not configured') {
+    if (Project.isUnsetPrimaryDomain(value)) {
       return false;
     }
-    return githubFqdnPattern.hasMatch(candidate);
+    return githubFqdnPattern.hasMatch(value.trim().toLowerCase());
   }
 
   bool _isValidBranch(String value) {

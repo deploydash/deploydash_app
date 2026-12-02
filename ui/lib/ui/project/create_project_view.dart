@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../domain/project.dart';
 import '../../models/railpack_runtime.dart';
 import '../system/app_forms.dart';
 import '../system/app_workspace.dart';
@@ -63,7 +64,7 @@ class _CreateProjectViewState extends State<CreateProjectView> {
         name: _nameController.text.trim(),
         type: 'Web app',
         gitUrl: '',
-        primaryDomain: 'Not configured',
+        primaryDomain: Project.unsetPrimaryDomain,
         railpackRuntimeId: selectedRuntime.id,
         railpackProvider: selectedRuntime.provider,
         railpackBuildCommand: selectedRuntime.defaultBuildCommand,

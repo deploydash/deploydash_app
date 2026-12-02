@@ -1,6 +1,21 @@
 class Project {
   static const Object noChange = Object();
 
+  /// Canonical marker for a project with no primary domain yet.
+  ///
+  /// Profiles saved before the repository canonicalized this value hold it
+  /// lowercased, so every comparison must go through [isUnsetPrimaryDomain]
+  /// rather than matching this literal.
+  static const String unsetPrimaryDomain = 'Not configured';
+
+  /// Whether [value] carries no configured domain: blank, or the unset
+  /// marker in any case. The single owner of that check (#102).
+  static bool isUnsetPrimaryDomain(String value) {
+    final candidate = value.trim();
+    return candidate.isEmpty ||
+        candidate.toLowerCase() == unsetPrimaryDomain.toLowerCase();
+  }
+
   const Project({
     required this.id,
     this.serverId,

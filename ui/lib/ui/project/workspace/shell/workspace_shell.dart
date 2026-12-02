@@ -1098,10 +1098,10 @@ class _ProjectWorkspaceImportCoordinatorState
   }
 
   String? _validWorkspaceDomainOrNull(String value) {
-    final candidate = value.trim().toLowerCase();
-    if (candidate.isEmpty || candidate == 'not configured') {
+    if (Project.isUnsetPrimaryDomain(value)) {
       return null;
     }
+    final candidate = value.trim().toLowerCase();
     return githubFqdnPattern.hasMatch(candidate) ? candidate : null;
   }
 }
