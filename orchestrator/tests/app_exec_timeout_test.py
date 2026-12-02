@@ -141,6 +141,27 @@ class TestAppExecTimeoutLive(unittest.TestCase):
         self.assertIsNone(re.search(r"\bsleep 60\b", top))
         self.assertIn("sleep 600", top)
 
+    def test_timeout_kills_sibling_subtrees(self):
+        # A branching tree: the middle shell forks two sleepers. The
+        # collector recurses per child, so a shared (non-local) root skips
+        # every sibling after the first one's subtree (PR #123 review).
+        wrapper = self._render(
+            "sh -c 'sleep 60 & sleep 60 & wait'",
+            timeout_seconds=3,
+        )
+        rendered = subprocess.run(
+            ["sh", "-c", wrapper],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+        self.assertIn("__DEPLOYDASH_APP_EXEC_TIMEOUT__", rendered.stdout)
+        time.sleep(2)
+        top = self._container_top()
+        self.assertIsNone(re.search(r"\bsleep 60\b", top))
+        self.assertIn("sleep 600", top)
+
     def test_success_reports_output_and_cleans_up(self):
         wrapper = self._render("echo hello-timeout-probe", timeout_seconds=30)
         rendered = subprocess.run(

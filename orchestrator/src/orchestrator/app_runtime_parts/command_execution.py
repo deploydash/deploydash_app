@@ -61,8 +61,8 @@ def _app_exec_kill_tree_command(*, container_name, pidfile):
         # Collect the whole tree before signaling anything: killing a child
         # first lets its parent run the next sequenced command.
         "collect_tree() { "
+        "local _root _stat _line _rest _ppid _pid; "
         "_root=$1; "
-        "local _stat _line _rest _ppid _pid; "
         'KILL_PIDS="$KILL_PIDS $_root"; '
         "for _stat in /proc/[0-9]*/stat; do "
         '_line=$(cat "$_stat" 2>/dev/null) || continue; '

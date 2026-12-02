@@ -426,6 +426,23 @@ void main() {
       );
     }, skip: !sqliteAvailable);
 
+    test('a throwing entry cannot break the recovery pass', () async {
+      // Errors are not Exceptions: a corrupt journal row must skip its
+      // entry, not crash startup (PR #123 review).
+      sshService.throwOnReconcile = ArgumentError('corrupt row');
+      await seedPending(surface: 'app', operationType: 'run');
+
+      await container
+          .read(desktopStartupActionsProvider)
+          .reconcileInterruptedOperations();
+
+      expect(sshService.reconcileCalls, 1);
+      expect(
+        await AppReleaseRepository(database).listPendingJournal(),
+        hasLength(1),
+      );
+    }, skip: !sqliteAvailable);
+
     test('adopting an orphan registers and clears it', () async {
       sshService.restoreReconcileResponse = const <String, dynamic>{
         'status': 'success',
@@ -537,6 +554,7 @@ class _ScriptedReconcileSshService extends LegacySshService {
   int reconcileCalls = 0;
   int restoreReconcileCalls = 0;
   Map<String, dynamic>? lastReconcileSettings;
+  Object? throwOnReconcile;
 
   @override
   Future<Map<String, dynamic>> runWorkflowLegacy({
@@ -554,6 +572,10 @@ class _ScriptedReconcileSshService extends LegacySshService {
       lastReconcileSettings = settings is Map
           ? settings.map((key, value) => MapEntry(key.toString(), value))
           : null;
+      final failure = throwOnReconcile;
+      if (failure != null) {
+        throw failure;
+      }
       return reconcileResponse;
     }
     if (workflowId == 'postgres' && operationId == 'restore_reconcile') {

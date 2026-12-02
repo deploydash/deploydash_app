@@ -167,23 +167,18 @@ class DesktopStartupActions {
       final journal = _ref.read(appReleaseRepositoryProvider);
       final pending = await journal.listPendingJournal(limit: 100);
       for (final entry in pending) {
+        // on Object, deliberately: journal rows are crash-written data, and
+        // even an Error decoding one must skip the entry rather than break
+        // startup.
         try {
           await _reconcileJournalEntry(entry);
-        } on Exception catch (error) {
-          if (kDebugMode) {
-            debugPrint('Recovery skipped ${entry.id}: $error');
-          }
-        } on StateError catch (error) {
+        } on Object catch (error) {
           if (kDebugMode) {
             debugPrint('Recovery skipped ${entry.id}: $error');
           }
         }
       }
-    } on Exception catch (error) {
-      if (kDebugMode) {
-        debugPrint('Recovery pass skipped; startup continues: $error');
-      }
-    } on StateError catch (error) {
+    } on Object catch (error) {
       if (kDebugMode) {
         debugPrint('Recovery pass skipped; startup continues: $error');
       }
