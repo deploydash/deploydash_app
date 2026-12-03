@@ -1,5 +1,14 @@
 part of '../server_management_view.dart';
 
+/// How many times a web status refresh re-reads while Caddy reports a
+/// transitional state before accepting it. A probe that lands mid-restart
+/// must not be the final word: without settling, the card sticks on
+/// Starting long after Docker is healthy again.
+const int _webStatusSettleMaxAttempts = 18;
+
+/// Delay between settle re-reads.
+const Duration _webStatusSettleInterval = Duration(seconds: 5);
+
 /// Decodes the public CA returned by the engine without trusting malformed data.
 String? _decodePostgresCaCertificate(dynamic raw) {
   final encoded = raw?.toString().trim() ?? '';
@@ -30,28 +39,47 @@ extension _ServicesTabStatusOperations on _ServicesTabState {
 
     _patchService('proxy', (service) => service.copyWith(isBusy: true));
     final sshService = ref.read(sshServiceProvider);
-    final response = await sshService.runWorkflow(
-      workflowId: 'http',
-      operationId: 'service_status',
-      connection: connection,
-      params: const <String, dynamic>{'dry_run': false},
-    );
+    for (var attempt = 0; isCurrentServerRun(run); attempt++) {
+      final response = await sshService.runWorkflow(
+        workflowId: 'http',
+        operationId: 'service_status',
+        connection: connection,
+        params: const <String, dynamic>{'dry_run': false},
+      );
 
-    if (!isCurrentServerRun(run)) {
-      return;
-    }
-    switch (response) {
-      case Ok<Map<String, dynamic>>(:final value):
-        final serviceStatus = value['service_status'];
-        final runtimeStatus = ContainerRuntimeStatus.fromServiceStatus(
-          serviceStatus,
-        );
-        _patchService(
-          'proxy',
-          (service) => service.copyWith(status: runtimeStatus, isBusy: false),
-        );
-      case Err<Map<String, dynamic>>():
-        _patchService('proxy', (service) => service.copyWith(isBusy: false));
+      if (!isCurrentServerRun(run)) {
+        return;
+      }
+      switch (response) {
+        case Ok<Map<String, dynamic>>(:final value):
+          final serviceStatus = value['service_status'];
+          final runtimeStatus = ContainerRuntimeStatus.fromServiceStatus(
+            serviceStatus,
+          );
+          final transitional =
+              runtimeStatus.effectiveStatus ==
+                  ContainerRuntimeEffectiveStatus.starting ||
+              runtimeStatus.effectiveStatus ==
+                  ContainerRuntimeEffectiveStatus.provisioning ||
+              runtimeStatus.effectiveStatus ==
+                  ContainerRuntimeEffectiveStatus.restarting;
+          // Busy spans the whole settle: releasing it between probes would
+          // let a second operation stack onto the still-settling refresh.
+          final willRetry =
+              transitional && attempt < _webStatusSettleMaxAttempts;
+          _patchService(
+            'proxy',
+            (service) =>
+                service.copyWith(status: runtimeStatus, isBusy: willRetry),
+          );
+          if (!willRetry) {
+            return;
+          }
+          await Future<void>.delayed(_webStatusSettleInterval);
+        case Err<Map<String, dynamic>>():
+          _patchService('proxy', (service) => service.copyWith(isBusy: false));
+          return;
+      }
     }
   }
 

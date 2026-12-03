@@ -1023,6 +1023,349 @@ class TestServerToolingOperations(unittest.TestCase):
         self.assertEqual(record["status"], "success")
         self.assertEqual(record["backup_dir"], "/rollback/current")
 
+    def test_tooling_update_records_target_as_installed_version(self):
+        """A successful update must not keep describing the old version."""
+        session = _FakeSession()
+        status_before = self._managed_update_status("railpack_build_system")
+        status_before["managed_software"]["railpack_build_system"].update(
+            {"current": "0.28.0", "target": "0.29.0"}
+        )
+        status_after = self._managed_update_status("railpack_build_system")
+        status_after["managed_software"]["railpack_build_system"].update(
+            {"current": "0.29.0", "target": "0.29.0", "status": "current"}
+        )
+        written = []
+        ctx = build_test_context(
+            open_runtime_session=lambda **_kwargs: {"ok": True, "session": session},
+            emit_event=lambda *_args, **_kwargs: None,
+        )
+        with patch.multiple(
+            engine_infra_ops,
+            _read_server_tooling_status=Mock(side_effect=[status_before, status_after]),
+            _write_remote_software_ledger=lambda _ctx, _session, ledger, **_kwargs: written.append(
+                dict(ledger["components"]["railpack_build_system"])
+            ),
+            _managed_update_command=lambda *_args, **_kwargs: "update",
+            run_plan_execute=Mock(return_value={"status": "success"}),
+            run_shell_command=Mock(
+                return_value={"ok": True, "details": "", "output": _FakeOutput()}
+            ),
+        ):
+            result = engine_infra_ops.run_server_tooling_update_operation(
+                ctx,
+                ip="203.0.113.10",
+                username="ubuntu",
+                component_ids=["railpack_build_system"],
+            )
+
+        self.assertEqual(result["status"], "success")
+        success_writes = [w for w in written if w["status"] == "success"]
+        self.assertTrue(success_writes)
+        self.assertEqual(success_writes[-1]["installed_version"], "0.29.0")
+        self.assertEqual(success_writes[-1]["previous_version"], "0.28.0")
+
+    def test_tooling_update_reconciles_installed_from_post_update_probe(self):
+        """A measured post-update version wins over the intended target."""
+        session = _FakeSession()
+        status_before = self._managed_update_status("railpack_build_system")
+        status_before["managed_software"]["railpack_build_system"].update(
+            {"current": "0.28.0", "target": "0.29.0"}
+        )
+        status_after = self._managed_update_status("railpack_build_system")
+        status_after["managed_software"]["railpack_build_system"].update(
+            {"current": "0.29.1", "target": "0.29.0", "status": "current"}
+        )
+        written = []
+        ctx = build_test_context(
+            open_runtime_session=lambda **_kwargs: {"ok": True, "session": session},
+            emit_event=lambda *_args, **_kwargs: None,
+        )
+        with patch.multiple(
+            engine_infra_ops,
+            _read_server_tooling_status=Mock(side_effect=[status_before, status_after]),
+            _write_remote_software_ledger=lambda _ctx, _session, ledger, **_kwargs: written.append(
+                dict(ledger["components"]["railpack_build_system"])
+            ),
+            _managed_update_command=lambda *_args, **_kwargs: "update",
+            run_plan_execute=Mock(return_value={"status": "success"}),
+            run_shell_command=Mock(
+                return_value={"ok": True, "details": "", "output": _FakeOutput()}
+            ),
+        ):
+            result = engine_infra_ops.run_server_tooling_update_operation(
+                ctx,
+                ip="203.0.113.10",
+                username="ubuntu",
+                component_ids=["railpack_build_system"],
+            )
+
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(written[-1]["installed_version"], "0.29.1")
+        self.assertEqual(written[-1]["previous_version"], "0.28.0")
+
+    def test_tooling_update_returns_the_reconciled_ledger(self):
+        """The response ledger carries measured versions, not the pre-probe snapshot."""
+        session = _FakeSession()
+        status_before = self._managed_update_status("railpack_build_system")
+        status_before["managed_software"]["railpack_build_system"].update(
+            {"current": "0.28.0", "target": "0.29.0"}
+        )
+        status_after = self._managed_update_status("railpack_build_system")
+        status_after["managed_software"]["railpack_build_system"].update(
+            {"current": "0.29.1", "target": "0.29.0", "status": "current"}
+        )
+        ctx = build_test_context(
+            open_runtime_session=lambda **_kwargs: {"ok": True, "session": session},
+            emit_event=lambda *_args, **_kwargs: None,
+        )
+        with patch.multiple(
+            engine_infra_ops,
+            _read_server_tooling_status=Mock(side_effect=[status_before, status_after]),
+            _write_remote_software_ledger=Mock(return_value={"ok": True, "details": None}),
+            _managed_update_command=lambda *_args, **_kwargs: "update",
+            run_plan_execute=Mock(return_value={"status": "success"}),
+            run_shell_command=Mock(
+                return_value={"ok": True, "details": "", "output": _FakeOutput()}
+            ),
+        ):
+            result = engine_infra_ops.run_server_tooling_update_operation(
+                ctx,
+                ip="203.0.113.10",
+                username="ubuntu",
+                component_ids=["railpack_build_system"],
+            )
+
+        self.assertEqual(result["status"], "success")
+        returned = result["software_ledger"]["components"]["railpack_build_system"]
+        self.assertEqual(returned["installed_version"], "0.29.1")
+
+    def test_tooling_update_reports_failed_measured_version_write(self):
+        """A failed reconciliation write surfaces instead of silent drift."""
+        session = _FakeSession()
+        status_before = self._managed_update_status("railpack_build_system")
+        status_before["managed_software"]["railpack_build_system"].update(
+            {"current": "0.28.0", "target": "0.29.0"}
+        )
+        status_after = self._managed_update_status("railpack_build_system")
+        status_after["managed_software"]["railpack_build_system"].update(
+            {"current": "0.29.1", "target": "0.29.0", "status": "current"}
+        )
+
+        def write_ledger(_ctx, _session, ledger, **_kwargs):
+            """Fail only the reconciliation write carrying the measured version."""
+            recorded = ledger["components"]["railpack_build_system"]["installed_version"]
+            if recorded == "0.29.1":
+                return {"ok": False, "details": "disk full"}
+            return {"ok": True, "details": None}
+
+        ctx = build_test_context(
+            open_runtime_session=lambda **_kwargs: {"ok": True, "session": session},
+            emit_event=lambda *_args, **_kwargs: None,
+            error_result=self._error_result,
+        )
+        with patch.multiple(
+            engine_infra_ops,
+            _read_server_tooling_status=Mock(side_effect=[status_before, status_after]),
+            _write_remote_software_ledger=write_ledger,
+            _managed_update_command=lambda *_args, **_kwargs: "update",
+            run_plan_execute=Mock(return_value={"status": "success"}),
+            run_shell_command=Mock(
+                return_value={"ok": True, "details": "", "output": _FakeOutput()}
+            ),
+        ):
+            result = engine_infra_ops.run_server_tooling_update_operation(
+                ctx,
+                ip="203.0.113.10",
+                username="ubuntu",
+                component_ids=["railpack_build_system"],
+            )
+
+        self.assertEqual(result["code"], "ENGINE_RUNTIME_ERROR")
+        self.assertIn("could not record the measured versions", result["msg"])
+        self.assertEqual(result["details"], "disk full")
+
+    def test_tooling_rollback_reports_failed_measured_version_write(self):
+        """A failed post-restore reconciliation write surfaces as an error."""
+        session = _FakeSession()
+        ledger_before = empty_software_ledger()
+        ledger_before["components"]["railpack_build_system"] = {
+            "component_id": "railpack_build_system",
+            "last_action": "update",
+            "status": "success",
+            "installed_version": "0.29.0",
+            "previous_version": "0.28.0",
+            "target_version": "0.29.0",
+            "backup_dir": "/rollback/railpack",
+        }
+        status_after = self._managed_update_status("railpack_build_system")
+        status_after["managed_software"]["railpack_build_system"].update(
+            {"current": "0.27.9", "target": "0.29.0"}
+        )
+
+        def write_ledger(_ctx, _session, ledger, **_kwargs):
+            """Fail only the reconciliation write carrying the measured version."""
+            recorded = ledger["components"]["railpack_build_system"]["installed_version"]
+            if recorded == "0.27.9":
+                return {"ok": False, "details": "disk full"}
+            return {"ok": True, "details": None}
+
+        ctx = build_test_context(
+            open_runtime_session=lambda **_kwargs: {"ok": True, "session": session},
+            emit_event=lambda *_args, **_kwargs: None,
+            error_result=self._error_result,
+        )
+        with patch.multiple(
+            engine_infra_ops,
+            _read_remote_software_ledger=Mock(return_value=ledger_before),
+            _read_server_tooling_status=Mock(return_value=status_after),
+            _write_remote_software_ledger=write_ledger,
+            run_shell_command=Mock(
+                return_value={"ok": True, "details": "", "output": _FakeOutput()}
+            ),
+        ):
+            result = engine_infra_ops.run_server_tooling_rollback_operation(
+                ctx,
+                ip="203.0.113.10",
+                username="ubuntu",
+                component_id="railpack_build_system",
+            )
+
+        self.assertEqual(result["code"], "ENGINE_RUNTIME_ERROR")
+        self.assertIn("could not record the measured versions", result["msg"])
+        self.assertEqual(result["details"], "disk full")
+
+    def test_tooling_rollback_records_measured_restored_version(self):
+        """A rollback records what the restore verifiably put back."""
+        session = _FakeSession()
+        ledger_before = empty_software_ledger()
+        ledger_before["components"]["railpack_build_system"] = {
+            "component_id": "railpack_build_system",
+            "last_action": "update",
+            "status": "success",
+            "installed_version": "0.29.0",
+            "previous_version": "",
+            "target_version": "0.29.0",
+            "backup_dir": "/rollback/railpack",
+        }
+        status_after = self._managed_update_status("railpack_build_system")
+        status_after["managed_software"]["railpack_build_system"].update(
+            {"current": "0.28.0", "target": "0.29.0"}
+        )
+        written = []
+        ctx = build_test_context(
+            open_runtime_session=lambda **_kwargs: {"ok": True, "session": session},
+            emit_event=lambda *_args, **_kwargs: None,
+        )
+        with patch.multiple(
+            engine_infra_ops,
+            _read_remote_software_ledger=Mock(return_value=ledger_before),
+            _read_server_tooling_status=Mock(return_value=status_after),
+            _write_remote_software_ledger=lambda _ctx, _session, ledger, **_kwargs: written.append(
+                dict(ledger["components"]["railpack_build_system"])
+            ),
+            run_shell_command=Mock(
+                return_value={"ok": True, "details": "", "output": _FakeOutput()}
+            ),
+        ):
+            result = engine_infra_ops.run_server_tooling_rollback_operation(
+                ctx,
+                ip="203.0.113.10",
+                username="ubuntu",
+                component_id="railpack_build_system",
+            )
+
+        self.assertEqual(result["status"], "success")
+        final = written[-1]
+        self.assertEqual(final["installed_version"], "0.28.0")
+        self.assertEqual(final["previous_version"], "")
+        returned = result["software_ledger"]["components"]["railpack_build_system"]
+        self.assertEqual(returned["installed_version"], "0.28.0")
+
+    def test_tooling_rollback_treats_a_null_snapshot_version_as_unset(self):
+        """A JSON null previous_version records blank, never the string None."""
+        session = _FakeSession()
+        ledger_before = empty_software_ledger()
+        ledger_before["components"]["railpack_build_system"] = {
+            "component_id": "railpack_build_system",
+            "last_action": "update",
+            "status": "success",
+            "installed_version": "0.29.0",
+            "previous_version": None,
+            "target_version": "0.29.0",
+            "backup_dir": "/rollback/railpack",
+        }
+        status_after = self._managed_update_status("railpack_build_system")
+        status_after["managed_software"]["railpack_build_system"].update(
+            {"current": "0.29.0", "target": "0.29.0"}
+        )
+        written = []
+        ctx = build_test_context(
+            open_runtime_session=lambda **_kwargs: {"ok": True, "session": session},
+            emit_event=lambda *_args, **_kwargs: None,
+        )
+        with patch.multiple(
+            engine_infra_ops,
+            _read_remote_software_ledger=Mock(return_value=ledger_before),
+            _read_server_tooling_status=Mock(return_value=status_after),
+            _write_remote_software_ledger=lambda _ctx, _session, ledger, **_kwargs: written.append(
+                dict(ledger["components"]["railpack_build_system"])
+            ),
+            run_shell_command=Mock(
+                return_value={"ok": True, "details": "", "output": _FakeOutput()}
+            ),
+        ):
+            result = engine_infra_ops.run_server_tooling_rollback_operation(
+                ctx,
+                ip="203.0.113.10",
+                username="ubuntu",
+                component_id="railpack_build_system",
+            )
+
+        self.assertEqual(result["status"], "success")
+        # A null snapshot records nothing: blank input preserves the prior
+        # installed version, and "None" must never land anywhere.
+        for entry in written:
+            self.assertEqual(entry["installed_version"], "0.29.0")
+
+    def test_tooling_rollback_falls_back_to_snapshot_version(self):
+        """A failed post-restore probe keeps the snapshot version, not a blank."""
+        session = _FakeSession()
+        ledger_before = empty_software_ledger()
+        ledger_before["components"]["railpack_build_system"] = {
+            "component_id": "railpack_build_system",
+            "last_action": "update",
+            "status": "success",
+            "installed_version": "0.29.0",
+            "previous_version": "0.28.0",
+            "target_version": "0.29.0",
+            "backup_dir": "/rollback/railpack",
+        }
+        ctx = build_test_context(
+            open_runtime_session=lambda **_kwargs: {"ok": True, "session": session},
+            emit_event=lambda *_args, **_kwargs: None,
+        )
+        written = []
+        with patch.multiple(
+            engine_infra_ops,
+            _read_remote_software_ledger=Mock(return_value=ledger_before),
+            _read_server_tooling_status=Mock(return_value={"ok": False}),
+            _write_remote_software_ledger=lambda _ctx, _session, ledger, **_kwargs: written.append(
+                dict(ledger["components"]["railpack_build_system"])
+            ),
+            run_shell_command=Mock(
+                return_value={"ok": True, "details": "", "output": _FakeOutput()}
+            ),
+        ):
+            result = engine_infra_ops.run_server_tooling_rollback_operation(
+                ctx,
+                ip="203.0.113.10",
+                username="ubuntu",
+                component_id="railpack_build_system",
+            )
+
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(written[-1]["installed_version"], "0.28.0")
+
     def test_tooling_update_stops_at_each_failed_ledger_durability_boundary(self):
         """No later mutation may run after its prerequisite ledger write fails."""
 
@@ -1974,6 +2317,39 @@ systemctl(){ printf 'systemctl %s\n' "$*" >> "$TRACE"; }
             engine_infra_ops._managed_rollback_command("docker_runtime", {})
         with self.assertRaisesRegex(ValueError, "Unknown managed software component"):
             engine_infra_ops._managed_rollback_command("not-a-component", {})
+
+    def test_railpack_rollback_restores_executable_modes(self):
+        command = engine_infra_ops._managed_rollback_command(
+            "railpack_build_system",
+            {
+                "backup_dir": "/rollback/railpack",
+                "previous_version": "0.28.0",
+            },
+        )
+
+        # The snapshot hygiene step stores files at 0600; the restore must
+        # reinstate the installed executable modes instead of keeping them.
+        self.assertIn("chmod 0755", command)
+        self.assertIn("/usr/local/bin/railpack", command)
+        self.assertIn("/usr/local/bin/deploydash-railpack-build", command)
+
+    def test_railpack_rollback_verifies_before_overwriting_live(self):
+        command = engine_infra_ops._managed_rollback_command(
+            "railpack_build_system",
+            {
+                "backup_dir": "/rollback/railpack",
+                "previous_version": "0.28.0",
+            },
+        )
+
+        verify_at = command.index("RESTORE_TMP/railpack --version")
+        install_at = command.index("cp -a $RESTORE_TMP/railpack /usr/local/bin/railpack")
+        self.assertLess(
+            verify_at,
+            install_at,
+            "the snapshot must prove itself on a staging copy before the "
+            "working installation is touched",
+        )
 
     def test_rollback_command_verifies_restored_component_health(self):
         railpack = engine_infra_ops._managed_rollback_command(

@@ -13,6 +13,52 @@ import 'package:ui/ui/system/app_forms.dart';
 import '../../../_support/fake_analytics_service.dart';
 import '_support/server_management_harness.dart';
 
+class _SequencedProxyStatusSshService extends HistoryAwareSshService {
+  _SequencedProxyStatusSshService(this.statuses);
+
+  final List<String> statuses;
+  int statusCalls = 0;
+
+  /// Serves [statuses] in order, repeating the last one once exhausted, so
+  /// settle polling converges no matter how many reads precede it.
+  String get _nextStatus =>
+      statuses[statusCalls < statuses.length
+          ? statusCalls
+          : statuses.length - 1];
+
+  @override
+  Future<Map<String, dynamic>> runWorkflowLegacy({
+    required String workflowId,
+    required String operationId,
+    Map<String, dynamic>? connection,
+    Map<String, dynamic>? params,
+    void Function(Map<String, dynamic> event)? onEvent,
+    void Function(int taskId)? onTaskStarted,
+    bool serializePerHost = true,
+  }) async {
+    if (workflowId == 'http' && operationId == 'service_status') {
+      final status = _nextStatus;
+      statusCalls += 1;
+      return <String, dynamic>{
+        'status': 'success',
+        'service_status': <String, dynamic>{
+          'configured': true,
+          'container_status': <String, dynamic>{'effective_status': status},
+        },
+      };
+    }
+    return super.runWorkflowLegacy(
+      workflowId: workflowId,
+      operationId: operationId,
+      connection: connection,
+      params: params,
+      onEvent: onEvent,
+      onTaskStarted: onTaskStarted,
+      serializePerHost: serializePerHost,
+    );
+  }
+}
+
 class _FailingServiceSshService extends HistoryAwareSshService {
   _FailingServiceSshService({
     this.failOperationId,
@@ -499,6 +545,113 @@ void main() {
       );
     },
   );
+
+  testWidgets('Web server restart settles on Ready after starting probes', (
+    WidgetTester tester,
+  ) async {
+    final sshService = _SequencedProxyStatusSshService(const [
+      'starting',
+      'starting',
+      'starting',
+      'starting',
+      'ready',
+    ]);
+    await pumpServerManagement(
+      tester,
+      server: serverWithCredentials,
+      initialTabIndex: 1,
+      overrides: [sshServiceProvider.overrideWithValue(sshService)],
+    );
+
+    expect(find.text('Web server'), findsOneWidget);
+    await _scrollToServiceKey(tester, 'service-restart-proxy');
+    await tester.tap(find.byKey(const Key('service-restart-proxy')));
+    await tester.pumpAndSettle();
+    // Settle polling waits on wall-clock delays, which pumpAndSettle does
+    // not advance on an idle tree: pump time through explicitly.
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('Ready'), findsOneWidget);
+    expect(find.text('Starting'), findsNothing);
+    expect(sshService.statusCalls, greaterThan(3));
+  });
+
+  testWidgets('Web server actions stay disabled while settling', (
+    WidgetTester tester,
+  ) async {
+    // Settle polling is one refresh operation: releasing busy between
+    // probes would let a second operation stack on top (PR #124 review).
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final sshService = _SequencedProxyStatusSshService(const [
+      'starting',
+      'starting',
+      'ready',
+    ]);
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+    // No settle here: the busy spinner would drive the settle delays to
+    // convergence. Bounded pumps land the first transitional probe only.
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(database),
+          serverConnectionPayloadResolverProvider.overrideWithValue(
+            testServerConnectionPayload,
+          ),
+          sshServiceProvider.overrideWithValue(sshService),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: ServerManagementView(
+              server: serverWithCredentials,
+              initialTabIndex: 1,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Updating status'), findsOneWidget);
+    final midSettle = tester.widget<OutlinedButton>(
+      find.byKey(const Key('service-restart-proxy')),
+    );
+    expect(midSettle.onPressed, isNull);
+
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ready'), findsOneWidget);
+    final settled = tester.widget<OutlinedButton>(
+      find.byKey(const Key('service-restart-proxy')),
+    );
+    expect(settled.onPressed, isNotNull);
+  });
+
+  testWidgets('Web server keeps a genuinely unhealthy state visible', (
+    WidgetTester tester,
+  ) async {
+    final sshService = _SequencedProxyStatusSshService(const ['unhealthy']);
+    await pumpServerManagement(
+      tester,
+      server: serverWithCredentials,
+      initialTabIndex: 1,
+      overrides: [sshServiceProvider.overrideWithValue(sshService)],
+    );
+
+    expect(find.text('Unhealthy'), findsWidgets);
+    expect(find.text('Couldn’t load service status.'), findsNothing);
+  });
 
   testWidgets('Services tab shows unhealthy Postgres as unhealthy', (
     WidgetTester tester,

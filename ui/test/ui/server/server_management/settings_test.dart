@@ -35,7 +35,7 @@ void main() {
 
     expect(sshService.statusCalls, 1);
     expect(find.text('Docker storage'), findsOneWidget);
-    expect(find.text('1.25 GB'), findsOneWidget);
+    expect(find.text('700 MB'), findsOneWidget);
     expect(find.text('450 MB'), findsOneWidget);
     expect(find.text('1.15 GB'), findsOneWidget);
   });

@@ -1,3 +1,4 @@
+import subprocess
 import unittest
 from types import SimpleNamespace
 from unittest.mock import ANY, call, patch
@@ -111,6 +112,46 @@ class TestSetupPostflight(unittest.TestCase):
             )
 
         self.assertIn("connection_disconnect_error", events)
+
+    def _verify_sshd_option_function(self):
+        command = set_sshd_options_command(
+            (("PermitRootLogin", "prohibit-password"),),
+            restart=False,
+        )
+        start = command.index("verify_sshd_option() { ")
+        end = command.index(" }; ", start)
+        return command[start : end + len(" }; ")]
+
+    def test_verify_sshd_option_accepts_root_login_synonyms(self):
+        function = self._verify_sshd_option_function()
+        cases = [
+            # (option, expected, sshd -T reports, accepted)
+            ("PermitRootLogin", "prohibit-password", "without-password", True),
+            ("PermitRootLogin", "prohibit-password", "prohibit-password", True),
+            ("PermitRootLogin", "prohibit-password", "no", False),
+            ("PermitRootLogin", "no", "no", True),
+            ("PermitRootLogin", "no", "without-password", False),
+            ("PasswordAuthentication", "no", "no", True),
+            ("PasswordAuthentication", "no", "yes", False),
+        ]
+        for option, expected, reported, accepted in cases:
+            with self.subTest(option=option, expected=expected, reported=reported):
+                script = (
+                    f"sshd() {{ echo '{option.lower()} {reported}'; }}; "
+                    f"{function} "
+                    f"verify_sshd_option {option} {expected}"
+                )
+                rendered = subprocess.run(
+                    ["sh", "-c", script],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(
+                    rendered.returncode,
+                    0 if accepted else 1,
+                    rendered.stderr,
+                )
 
     def test_set_sshd_option_command(self):
         command = set_sshd_option_command("PermitRootLogin", "no")

@@ -550,6 +550,7 @@ class DockerStorageSshService extends LegacySshService {
     this.throwOnPrune = false,
     this.includeReclaimedBytes = true,
     this.statusEvents = const <Map<String, dynamic>>[],
+    this.storageOverride,
   }) : super(taskClient: NoopTaskClient());
 
   final bool statusSucceeds;
@@ -558,6 +559,7 @@ class DockerStorageSshService extends LegacySshService {
   final bool throwOnPrune;
   final bool includeReclaimedBytes;
   final List<Map<String, dynamic>> statusEvents;
+  final Map<String, dynamic>? storageOverride;
   int statusCalls = 0;
   int pruneCalls = 0;
   String? lastPruneTarget;
@@ -605,19 +607,21 @@ class DockerStorageSshService extends LegacySshService {
       return <String, dynamic>{
         'status': 'success',
         'msg': 'Docker storage usage refreshed.',
-        'storage': <String, dynamic>{
-          'images': <String, dynamic>{
-            'size_bytes': 1250000000,
-            'reclaimable_bytes': 700000000,
-            'total_count': 14,
-          },
-          'build_cache': <String, dynamic>{
-            'size_bytes': 450000000,
-            'reclaimable_bytes': 450000000,
-            'total_count': 28,
-          },
-          'checked_at': '2026-05-30T12:00:00Z',
-        },
+        'storage':
+            storageOverride ??
+            <String, dynamic>{
+              'images': <String, dynamic>{
+                'size_bytes': 1250000000,
+                'reclaimable_bytes': 700000000,
+                'total_count': 14,
+              },
+              'build_cache': <String, dynamic>{
+                'size_bytes': 450000000,
+                'reclaimable_bytes': 450000000,
+                'total_count': 28,
+              },
+              'checked_at': '2026-05-30T12:00:00Z',
+            },
       };
     }
     if (workflowId == 'server' && operationId == 'docker_storage_prune') {

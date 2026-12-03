@@ -129,6 +129,12 @@ def set_sshd_options_command(options, *, restart=True):
         'KEY_LOWER="$(printf "%s" "$KEY" | tr "[:upper:]" "[:lower:]")"; '
         'ACTUAL="$(sshd -T | awk -v key="$KEY_LOWER" '
         "'$1 == key {print $2; exit}')\"; "
+        # sshd -T reports canonical aliases rather than the literal config value:
+        # PermitRootLogin prohibit-password surfaces as without-password, so
+        # both sides are normalized before comparison. (No "#" lines here:
+        # the generated command is single-line and would swallow them.)
+        'case "$ACTUAL" in prohibit-password|without-password) ACTUAL="prohibit-password";; esac; '
+        'case "$VALUE" in prohibit-password|without-password) VALUE="prohibit-password";; esac; '
         'if [ "$ACTUAL" != "$VALUE" ]; then '
         'printf "Effective sshd option %s is %s, expected %s.\\n" '
         '"$KEY" "${ACTUAL:-missing}" "$VALUE" >&2; exit 1; fi; '

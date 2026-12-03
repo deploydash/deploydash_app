@@ -77,34 +77,44 @@ class _DockerStorageSectionState extends ConsumerState<_DockerStorageSection> {
     });
 
     try {
-      final result =
-          (await ref
-                  .read(sshServiceProvider)
-                  .runWorkflow(
-                    workflowId: 'server',
-                    operationId: 'docker_storage_status',
-                    connection: connection,
-                    params: const <String, dynamic>{'dry_run': false},
-                    onEvent: _appendDockerStorageLogEvent,
-                  ))
-              .diagnosticPayload;
-      if (!mounted) {
+      Map<String, dynamic>? result;
+      for (var attempt = 0; mounted; attempt++) {
+        result = await _attemptDockerStorageStatus(connection);
+        if (result == null) {
+          return;
+        }
+        if (result['status'] != 'success' ||
+            result['code']?.toString() != 'ENGINE_OPERATION_DEDUPED') {
+          break;
+        }
+        if (attempt >= dockerStorageDedupMaxAttempts) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+      if (!mounted || result == null) {
         return;
       }
 
-      if (result['status'] == 'success') {
+      if (result['status'] == 'success' &&
+          result['code']?.toString() != 'ENGINE_OPERATION_DEDUPED') {
+        final storage = mapFrom(result['storage']);
+        final message = result['msg']?.toString();
         setState(() {
-          _storage = mapFrom(result['storage']);
-          _statusMessage =
-              result['msg']?.toString() ?? 'Docker storage usage refreshed.';
+          _storage = storage;
+          _statusMessage = message ?? 'Docker storage usage refreshed.';
           _statusError = null;
           _isRefreshing = false;
         });
-      } else {
+      } else if (result['code']?.toString() == 'ENGINE_OPERATION_DEDUPED') {
         setState(() {
-          _statusError =
-              result['msg']?.toString() ??
-              'Couldn’t load Docker storage usage.';
+          _statusError = 'Docker storage is busy. Try refreshing again.';
+          _isRefreshing = false;
+        });
+      } else {
+        final message = result['msg']?.toString();
+        setState(() {
+          _statusError = message ?? 'Couldn’t load Docker storage usage.';
           _isRefreshing = false;
         });
       }
@@ -117,6 +127,26 @@ class _DockerStorageSectionState extends ConsumerState<_DockerStorageSection> {
         _isRefreshing = false;
       });
     }
+  }
+
+  Future<Map<String, dynamic>?> _attemptDockerStorageStatus(
+    Map<String, dynamic> connection,
+  ) async {
+    final result =
+        (await ref
+                .read(sshServiceProvider)
+                .runWorkflow(
+                  workflowId: 'server',
+                  operationId: 'docker_storage_status',
+                  connection: connection,
+                  params: const <String, dynamic>{'dry_run': false},
+                  onEvent: _appendDockerStorageLogEvent,
+                ))
+            .diagnosticPayload;
+    if (!mounted) {
+      return null;
+    }
+    return result;
   }
 
   Future<void> _showDockerStorageErrorDialog(String message) async {
@@ -299,7 +329,7 @@ class _DockerStorageSectionState extends ConsumerState<_DockerStorageSection> {
                 width: 180,
                 child: _CompactMetricTile(
                   label: 'Unused images',
-                  value: formatDockerStorageBytes(view.imagesBytes),
+                  value: formatDockerStorageBytes(view.imagesReclaimableBytes),
                 ),
               ),
               SizedBox(
@@ -321,7 +351,7 @@ class _DockerStorageSectionState extends ConsumerState<_DockerStorageSection> {
                 width: 180,
                 child: _CompactMetricTile(
                   label: 'Unused image count',
-                  value: formatDockerStorageCount(view.imagesCount),
+                  value: formatDockerStorageCount(view.imagesUnusedCount),
                   subtle: true,
                 ),
               ),
