@@ -47,20 +47,26 @@ class AppSectionHeader extends StatelessWidget {
           SizedBox(width: tokens.spaceXs),
         ],
         Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              if (subtitle != null && subtitle.isNotEmpty) ...[
-                SizedBox(height: tokens.spaceXs / 2),
-                Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+          // Its own node: loose header text otherwise merges with the
+          // section body into one unaddressable blob, which hides the
+          // subtitle from the macOS AX tree the slim gate polls.
+          child: Semantics(
+            container: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                if (subtitle != null && subtitle.isNotEmpty) ...[
+                  SizedBox(height: tokens.spaceXs / 2),
+                  Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+                ],
               ],
-            ],
+            ),
           ),
         ),
         if (trailing != null) ...[SizedBox(width: tokens.spaceSm), trailing],
