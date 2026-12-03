@@ -19,7 +19,11 @@ class RestoreLaunchButton extends StatelessWidget {
       key: const Key('database-restore-launch-button'),
       tooltip: 'Restore a downloaded backup',
       onPressed: onPressed,
-      icon: const Icon(Icons.restore),
+      // A tooltip is not a screen-reader label; name the icon explicitly.
+      icon: const Icon(
+        Icons.restore,
+        semanticLabel: 'Restore a downloaded backup',
+      ),
     );
   }
 }

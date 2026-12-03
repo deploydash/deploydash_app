@@ -1861,5 +1861,28 @@ void main() {
         findsOneWidget,
       );
     });
+
+    testWidgets('Deployment preflight button exposes its accessible name', (
+      WidgetTester tester,
+    ) async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      final projectNotifier = DialogProjectNotifier(selectedProject);
+      await pumpWorkspaceWithGitHubReady(
+        tester,
+        database: database,
+        project: selectedProject,
+        projectNotifier: projectNotifier,
+      );
+
+      await tester.ensureVisible(
+        find.byKey(const Key('github-preflight-button')),
+      );
+      expect(
+        tester
+            .getSemantics(find.byKey(const Key('github-preflight-button')))
+            .label,
+        'Check settings',
+      );
+    });
   }, skip: !sqliteAvailable);
 }

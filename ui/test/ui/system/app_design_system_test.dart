@@ -10,6 +10,7 @@ import 'package:ui/ui/system/app_theme.dart';
 import 'package:ui/ui/system/app_workspace.dart';
 import 'package:ui/ui/system/container_runtime_status.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -917,6 +918,41 @@ void main() {
     expect(
       tester.getTopLeft(find.text('Deploy')).dy,
       greaterThan(tester.getTopLeft(find.text('Web app')).dy),
+    );
+  });
+
+  testWidgets('Disclosure header exposes its name, state and action', (
+    WidgetTester tester,
+  ) async {
+    // The tile takes a containerized branch on Android; Linux is the
+    // reported platform and merges the header into one node.
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await tester.pumpWidget(
+      _wrap(
+        const AppDisclosureSection(
+          title: 'Maintenance tools',
+          subtitle: 'Available for live apps',
+          child: Text('Run maintenance command'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final header = tester.getSemantics(find.text('Maintenance tools'));
+    expect(header.label, contains('Maintenance tools'));
+    expect(header.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+    expect(header.flagsCollection.isExpanded, Tristate.isFalse);
+
+    await tester.tap(find.text('Maintenance tools'));
+    await tester.pumpAndSettle();
+    expect(find.text('Run maintenance command'), findsOneWidget);
+    expect(
+      tester
+          .getSemantics(find.text('Maintenance tools'))
+          .flagsCollection
+          .isExpanded,
+      Tristate.isTrue,
     );
   });
 

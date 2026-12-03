@@ -433,6 +433,9 @@ class AppResourceRow extends StatelessWidget {
     final subtitle = this.subtitle?.trim();
     final status = this.status;
     return Semantics(
+      // Its own node: without a boundary the row merges with the section
+      // around it into one giant button instead of a selectable row.
+      container: true,
       selected: selected,
       button: onTap != null,
       enabled: onTap == null ? null : true,
@@ -540,7 +543,7 @@ class AppDetailPane extends StatelessWidget {
 ///
 /// The general form of progressive disclosure; use [AppTechnicalDetails] for
 /// the specific case of raw engine output.
-class AppDisclosureSection extends StatelessWidget {
+class AppDisclosureSection extends StatefulWidget {
   /// Creates a collapsible section.
   const AppDisclosureSection({
     super.key,
@@ -568,21 +571,40 @@ class AppDisclosureSection extends StatelessWidget {
   final bool initiallyExpanded;
 
   @override
+  State<AppDisclosureSection> createState() => _AppDisclosureSectionState();
+}
+
+class _AppDisclosureSectionState extends State<AppDisclosureSection> {
+  late bool _expanded = widget.initiallyExpanded;
+
+  @override
   Widget build(BuildContext context) {
-    final subtitle = this.subtitle;
+    final subtitle = widget.subtitle;
     return Material(
       color: Colors.transparent,
-      child: ExpansionTile(
-        tilePadding: EdgeInsets.zero,
-        childrenPadding: EdgeInsets.only(
-          left: context.appThemeTokens.spaceMd,
-          bottom: context.appThemeTokens.spaceSm,
+      // The tile reports its tap and hints but no expanded state, so
+      // assistive tech cannot tell open from closed. The label stays with
+      // the inner title; this only adds the live state.
+      child: Semantics(
+        expanded: _expanded,
+        child: ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: EdgeInsets.only(
+            left: context.appThemeTokens.spaceMd,
+            bottom: context.appThemeTokens.spaceSm,
+          ),
+          initiallyExpanded: widget.initiallyExpanded,
+          onExpansionChanged: (value) => setState(() => _expanded = value),
+          leading: widget.icon == null ? null : Icon(widget.icon, size: 18),
+          title: Text(
+            widget.title,
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          subtitle: subtitle == null ? null : Text(subtitle),
+          children: [
+            Align(alignment: Alignment.centerLeft, child: widget.child),
+          ],
         ),
-        initiallyExpanded: initiallyExpanded,
-        leading: icon == null ? null : Icon(icon, size: 18),
-        title: Text(title, style: Theme.of(context).textTheme.titleSmall),
-        subtitle: subtitle == null ? null : Text(subtitle),
-        children: [Align(alignment: Alignment.centerLeft, child: child)],
       ),
     );
   }

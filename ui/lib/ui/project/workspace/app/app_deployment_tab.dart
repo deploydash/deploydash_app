@@ -543,7 +543,10 @@ class _AppDeploymentSummaryState extends ConsumerState<_AppDeploymentSummary>
                               height: 16,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Icon(Icons.rule),
+                          : const Icon(
+                              Icons.rule,
+                              semanticLabel: 'Check settings',
+                            ),
                     ),
                     IconButton(
                       key: const Key('deployment-edit-settings-button'),

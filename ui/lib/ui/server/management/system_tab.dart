@@ -854,20 +854,26 @@ class _SystemTabState extends ConsumerState<_SystemTab> {
                       style: theme.textTheme.bodyMedium,
                     ),
                     const SizedBox(height: 12),
-                    TextField(
-                      key: const Key('system-server-host-input'),
-                      controller: _serverHostController,
-                      decoration: const InputDecoration(
-                        labelText: 'Server address',
-                        helperText:
-                            'Use a direct DNS-only hostname or the server IP address.',
+                    // Its own node: without a boundary the pane title,
+                    // description and current value merge into the field's
+                    // accessible name instead of leaving a named control.
+                    Semantics(
+                      container: true,
+                      child: TextField(
+                        key: const Key('system-server-host-input'),
+                        controller: _serverHostController,
+                        decoration: const InputDecoration(
+                          labelText: 'Server address',
+                          helperText:
+                              'Use a direct DNS-only hostname or the server IP address.',
+                        ),
+                        onChanged: (_) {
+                          setState(() {
+                            _connectionHostError = null;
+                            _connectionHostMessage = null;
+                          });
+                        },
                       ),
-                      onChanged: (_) {
-                        setState(() {
-                          _connectionHostError = null;
-                          _connectionHostMessage = null;
-                        });
-                      },
                     ),
                     const SizedBox(height: 12),
                     Row(

@@ -300,7 +300,9 @@ class _HomeServerListState extends State<_HomeServerList> {
               key: const Key('home-server-filter-field'),
               decoration: const InputDecoration(
                 isDense: true,
-                hintText: 'Filter servers',
+                // A label, not a hint: hints stop naming the field once it
+                // holds text, and identical label+hint text double-announces.
+                labelText: 'Filter servers',
                 prefixIcon: Icon(Icons.search, size: 18),
               ),
               onChanged: (value) => setState(() => _filter = value),
@@ -476,7 +478,9 @@ class _HomeProjectListState extends State<_HomeProjectList> {
               key: const Key('home-project-filter-field'),
               decoration: const InputDecoration(
                 isDense: true,
-                hintText: 'Filter projects',
+                // A label, not a hint: hints stop naming the field once it
+                // holds text, and identical label+hint text double-announces.
+                labelText: 'Filter projects',
                 prefixIcon: Icon(Icons.search, size: 18),
               ),
               onChanged: (value) => setState(() => _filter = value),

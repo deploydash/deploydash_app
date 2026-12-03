@@ -26,8 +26,7 @@ import '../../integration_test/support/e2e_checklist.dart';
 const _unlabelledBaseline = <String, int>{
   'lib/ui/layout/app_navigation_rail.dart': 1,
   'lib/ui/project/workspace/app/app_deployment_models.dart': 1,
-  'lib/ui/project/workspace/app/app_deployment_tab.dart': 2,
-  'lib/ui/project/workspace/logs/log_tab.dart': 2,
+  'lib/ui/project/workspace/app/app_deployment_tab.dart': 1,
   'lib/ui/project/workspace/scheduler/scheduler_tab.dart': 1,
   'lib/ui/server/management/docker_storage_section.dart': 1,
   'lib/ui/server/management/overview_tab.dart': 1,
@@ -35,7 +34,7 @@ const _unlabelledBaseline = <String, int>{
   'lib/ui/server/management/system_tab.dart': 1,
   'lib/ui/server/management/updates_tab.dart': 1,
   'lib/ui/startup/database_unlock_gate.dart': 1,
-  'lib/ui/terminal/terminal_bottom_sheet.dart': 5,
+  'lib/ui/terminal/terminal_bottom_sheet.dart': 2,
 };
 
 /// Index just past the `)` matching the `(` that opens at [start].

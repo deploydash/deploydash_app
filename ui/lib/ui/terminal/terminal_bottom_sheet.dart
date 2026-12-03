@@ -487,6 +487,9 @@ class _TerminalBottomSheetState extends State<TerminalBottomSheet> {
                     _showDetails ? Icons.visibility : Icons.visibility_off,
                     color: _showDetails ? Colors.white : Colors.white70,
                     size: 18,
+                    semanticLabel: _showDetails
+                        ? 'Hide detailed lines'
+                        : 'Show detailed lines',
                   ),
                 ),
               ),
@@ -523,6 +526,9 @@ class _TerminalBottomSheetState extends State<TerminalBottomSheet> {
                 _isCollapsed ? Icons.expand_less : Icons.minimize,
                 color: Colors.white70,
                 size: 18,
+                semanticLabel: _isCollapsed
+                    ? 'Open advanced activity'
+                    : 'Minimize advanced activity',
               ),
             ),
             IconButton(
@@ -535,6 +541,9 @@ class _TerminalBottomSheetState extends State<TerminalBottomSheet> {
                 isAtMaxHeight ? Icons.close_fullscreen : Icons.open_in_full,
                 color: Colors.white70,
                 size: 16,
+                semanticLabel: isAtMaxHeight
+                    ? 'Restore panel size'
+                    : 'Maximize advanced activity',
               ),
             ),
           ],

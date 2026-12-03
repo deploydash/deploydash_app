@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../../_support/semantics_tree_support.dart';
 import '_support/project_workspace_harness.dart';
 
 /// project workspace logs tab.
@@ -219,6 +220,101 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('deploy success'), findsOneWidget);
       expect(find.textContaining('old deploy failed'), findsNothing);
+    });
+
+    testWidgets('Log filters keep their names empty and populated', (
+      WidgetTester tester,
+    ) async {
+      bool hasNamedFilterField(String label) =>
+          semanticsTreeHasLabeledTextField(tester, label);
+
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(() async {
+        await database.close();
+      });
+      await pumpProjectWorkspace(
+        tester,
+        database: database,
+        overrides: [
+          selectedProjectProvider.overrideWithValue(selectedProject),
+          selectedServerProvider.overrideWithValue(serverWithDatabaseEnabled),
+          sshServiceProvider.overrideWithValue(RuntimeWorkflowSshService()),
+        ],
+      );
+      await openProjectWorkspaceDestination(tester, 'log');
+      await tester.tap(find.widgetWithText(Tab, 'Deployment log'));
+      await tester.pumpAndSettle();
+
+      final field = find.byKey(const Key('deployment-log-filter-field'));
+      expect(hasNamedFilterField('Filter deployment logs by keyword'), isTrue);
+
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, 'success');
+      await tester.pumpAndSettle();
+      expect(hasNamedFilterField('Filter deployment logs by keyword'), isTrue);
+      expect(
+        tester
+            .getSemantics(
+              find.descendant(of: field, matching: find.byIcon(Icons.clear)),
+            )
+            .label,
+        'Clear filter',
+      );
+
+      await tester.tap(
+        find.descendant(of: field, matching: find.byIcon(Icons.clear)),
+      );
+      await tester.pumpAndSettle();
+      expect(hasNamedFilterField('Filter deployment logs by keyword'), isTrue);
+
+      await tester.tap(find.widgetWithText(Tab, 'Web app runtime'));
+      await tester.pumpAndSettle();
+      final runtimeField = find.byKey(const Key('log-filter-field'));
+      await tester.enterText(runtimeField, 'booted');
+      await tester.pumpAndSettle();
+      expect(hasNamedFilterField('Filter logs by keyword'), isTrue);
+    });
+
+    testWidgets('Log filters offer clear for whitespace-only input', (
+      WidgetTester tester,
+    ) async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(() async {
+        await database.close();
+      });
+      await pumpProjectWorkspace(
+        tester,
+        database: database,
+        overrides: [
+          selectedProjectProvider.overrideWithValue(selectedProject),
+          selectedServerProvider.overrideWithValue(serverWithDatabaseEnabled),
+          sshServiceProvider.overrideWithValue(RuntimeWorkflowSshService()),
+        ],
+      );
+      await openProjectWorkspaceDestination(tester, 'log');
+      await tester.tap(find.widgetWithText(Tab, 'Deployment log'));
+      await tester.pumpAndSettle();
+
+      // Whitespace filters nothing, but the field is not empty: without the
+      // clear button the text is stranded (PR #119 review).
+      final field = find.byKey(const Key('deployment-log-filter-field'));
+      await tester.enterText(field, '   ');
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: field, matching: find.byIcon(Icons.clear)),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.widgetWithText(Tab, 'Web app runtime'));
+      await tester.pumpAndSettle();
+      final runtimeField = find.byKey(const Key('log-filter-field'));
+      await tester.enterText(runtimeField, '   ');
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: runtimeField, matching: find.byIcon(Icons.clear)),
+        findsOneWidget,
+      );
     });
 
     testWidgets('Runtime fetch and live stream toggle update runtime status', (
