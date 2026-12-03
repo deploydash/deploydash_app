@@ -224,17 +224,65 @@ def _probe_service_installation(ctx, host, probe):
     }, None
 
 
+def _reachability_probe_specs():
+    return [
+        {
+            "id": probe["id"],
+            "url": probe["url"],
+            "revalidate": bool(probe.get("revalidate_on_failure")),
+        }
+        for probe in _COMPATIBILITY_REACHABILITY_PROBES
+        if "url" in probe
+    ]
+
+
+def _render_reachability_probe_python():
+    # Rendered constant, not f-stringed: the probe script runs on the managed
+    # server, and every interpolated line is a shell-quoting bug waiting to
+    # happen. The specs travel as JSON in argv instead.
+    return (
+        "import json\n"
+        "import sys\n"
+        "import urllib.error\n"
+        "import urllib.request\n"
+        "\n"
+        "\n"
+        "def attempt(url, extra_headers):\n"
+        "    headers = {'User-Agent': 'DeployDashCompatibilityCheck/1.0'}\n"
+        "    headers.update(extra_headers)\n"
+        "    request = urllib.request.Request(url, headers=headers)\n"
+        "    try:\n"
+        "        with urllib.request.urlopen(request, timeout=8) as response:\n"
+        "            status = response.getcode()\n"
+        "            response.read(1)\n"
+        "        return status < 500, f'HTTP {status} from {url}'\n"
+        "    except urllib.error.HTTPError as exc:\n"
+        "        return exc.code < 500, f'HTTP {exc.code} from {url}'\n"
+        "    except Exception as exc:\n"
+        "        return False, f'{type(exc).__name__}: {str(exc)[:180]} from {url}'\n"
+        "\n"
+        "\n"
+        "probes = json.loads(sys.argv[1])\n"
+        "codename = sys.argv[2]\n"
+        "for probe in probes:\n"
+        "    probe_id = probe['id']\n"
+        "    url = probe['url'].format(codename=codename)\n"
+        "    passed, actual = attempt(url, {})\n"
+        "    if not passed and probe.get('revalidate'):\n"
+        "        passed, actual = attempt(\n"
+        "            url, {'Cache-Control': 'no-cache', 'Pragma': 'no-cache'}\n"
+        "        )\n"
+        "    print(f'{probe_id}_passed={1 if passed else 0}')\n"
+        "    print(f'{probe_id}_actual={actual}')\n"
+    )
+
+
 def _probe_setup_reachability(ctx, host):
     if not hasattr(host, "run_shell_command"):
         return None, "Host connector does not support shell probes."
 
-    probes_json = json.dumps(
-        [
-            {"id": probe["id"], "url": probe["url"]}
-            for probe in _COMPATIBILITY_REACHABILITY_PROBES
-            if "url" in probe
-        ]
-    )
+    probes = _reachability_probe_specs()
+    probes_json = json.dumps(probes)
     command = (
         "set +e; "
         'CODENAME=""; '
@@ -242,34 +290,7 @@ def _probe_setup_reachability(ctx, host):
         'CODENAME="${VERSION_CODENAME:-}"; fi; '
         '[ -n "$CODENAME" ] || CODENAME="noble"; '
         f"python3 - {shlex.quote(probes_json)} \"$CODENAME\" <<'PY'\n"
-        "import json\n"
-        "import sys\n"
-        "import urllib.error\n"
-        "import urllib.request\n"
-        "\n"
-        "probes = json.loads(sys.argv[1])\n"
-        "codename = sys.argv[2]\n"
-        "for probe in probes:\n"
-        "    probe_id = probe['id']\n"
-        "    url = probe['url'].format(codename=codename)\n"
-        "    request = urllib.request.Request(\n"
-        "        url,\n"
-        "        headers={'User-Agent': 'DeployDashCompatibilityCheck/1.0'},\n"
-        "    )\n"
-        "    try:\n"
-        "        with urllib.request.urlopen(request, timeout=8) as response:\n"
-        "            status = response.getcode()\n"
-        "            response.read(1)\n"
-        "        passed = status < 500\n"
-        "        actual = f'HTTP {status} from {url}'\n"
-        "    except urllib.error.HTTPError as exc:\n"
-        "        passed = exc.code < 500\n"
-        "        actual = f'HTTP {exc.code} from {url}'\n"
-        "    except Exception as exc:\n"
-        "        passed = False\n"
-        "        actual = f'{type(exc).__name__}: {str(exc)[:180]} from {url}'\n"
-        "    print(f'{probe_id}_passed={1 if passed else 0}')\n"
-        "    print(f'{probe_id}_actual={actual}')\n"
+        f"{_render_reachability_probe_python()}"
         "PY"
     )
     try:

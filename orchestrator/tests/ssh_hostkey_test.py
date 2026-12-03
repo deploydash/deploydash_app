@@ -1,6 +1,11 @@
+import base64
+import shutil
+import subprocess
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+
+from pyinfra.api.exceptions import ConnectError
 
 from orchestrator import ssh_hostkey
 
@@ -165,6 +170,122 @@ class TestSshHostkey(unittest.TestCase):
                 "new_fingerprint": "SHA256:new",
             },
         )
+
+    def test_sha256_fingerprint_matches_ssh_keygen_format(self):
+        # Oracle: printf 'deploydash-fingerprint-fixture' | sha256sum,
+        # hex-decoded and base64-encoded, with padding stripped exactly as
+        # `ssh-keygen -E sha256` prints it.
+        self.assertEqual(
+            ssh_hostkey.sha256_fingerprint_for_key_bytes(
+                b"deploydash-fingerprint-fixture",
+            ),
+            "SHA256:OUyfk2oaZBXykU2Jvx1eR2C6EHOkg8Z7ix5VUkT/IjI",
+        )
+        self.assertIsNone(ssh_hostkey.sha256_fingerprint_for_key_bytes(None))
+        self.assertIsNone(ssh_hostkey.sha256_fingerprint_for_key_bytes(b""))
+        self.assertIsNone(
+            ssh_hostkey.sha256_fingerprint_for_key_bytes("not-bytes"),
+        )
+
+    def test_sha256_fingerprint_matches_live_ssh_keygen(self):
+        keygen = shutil.which("ssh-keygen")
+        if keygen is None:
+            self.skipTest("ssh-keygen is unavailable")
+        public_b64 = "AAAAC3NzaC1lZDI1NTE5AAAAIPc5RvnXTiDyXzF0Xxkqbmyl8uxn8hiwqCdiz9AmN5uP"
+        key_line = f"fixture-host ssh-ed25519 {public_b64} deploydash-fixture\n"
+        rendered = subprocess.run(
+            [keygen, "-lf", "-", "-E", "sha256"],
+            input=key_line,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        expected = rendered.stdout.split()[1]
+        self.assertEqual(
+            expected,
+            "SHA256:q3pFppRK4cEVAhZTfHROpv61sBJSaAJvUrfJzKCoIQc",
+        )
+        self.assertEqual(
+            ssh_hostkey.sha256_fingerprint_for_key_bytes(
+                base64.b64decode(public_b64),
+            ),
+            expected,
+        )
+
+    def _connect_error_with_host_key_cause(self, explicit_cause):
+        expected_key = SimpleNamespace(asbytes=lambda: b"expected-raw")
+        got_key = SimpleNamespace(asbytes=lambda: b"got-raw")
+        cause = RuntimeError("Host key for 1.2.3.4 does not match.")
+        cause.got_key = got_key
+        cause.expected_key = expected_key
+        try:
+            try:
+                raise cause
+            except RuntimeError as chained:
+                if explicit_cause:
+                    raise ConnectError("SSH host key error") from chained
+                # Mirrors pyinfra's bare `raise ConnectError`, so this
+                # exercises the implicit __context__ production walks.
+                raise ConnectError("SSH host key error")  # noqa: B904
+        except ConnectError as caught:
+            return caught
+        raise AssertionError("unreachable")
+
+    def test_host_keys_from_exception_chain_reads_bad_host_key_cause(self):
+        for explicit_cause in (False, True):
+            with self.subTest(explicit_cause=explicit_cause):
+                error = self._connect_error_with_host_key_cause(explicit_cause)
+                expected_bytes, got_bytes = ssh_hostkey.host_keys_from_exception(error)
+                self.assertEqual(expected_bytes, b"expected-raw")
+                self.assertEqual(got_bytes, b"got-raw")
+
+    def test_host_keys_from_exception_chain_ignores_unusable_keys(self):
+        self.assertEqual(
+            ssh_hostkey.host_keys_from_exception(None),
+            (None, None),
+        )
+        self.assertEqual(
+            ssh_hostkey.host_keys_from_exception(RuntimeError("boom")),
+            (None, None),
+        )
+
+        def _exploding_asbytes():
+            raise RuntimeError("boom")
+
+        broken = RuntimeError("boom")
+        broken.got_key = SimpleNamespace(asbytes=_exploding_asbytes)
+        broken.expected_key = SimpleNamespace(asbytes=lambda: "not-bytes")
+        self.assertEqual(
+            ssh_hostkey.host_keys_from_exception(broken),
+            (None, None),
+        )
+
+    @patch("orchestrator.ssh_hostkey.subprocess.run")
+    def test_build_payload_prefers_exception_keys_without_subprocess(
+        self,
+        run_mock,
+    ):
+        # Missing workstation binaries raise FileNotFoundError: the payload
+        # must still carry both fingerprints from the failed handshake.
+        run_mock.side_effect = FileNotFoundError("ssh-keygen")
+        error = self._connect_error_with_host_key_cause(explicit_cause=False)
+
+        result = ssh_hostkey.build_host_key_mismatch_payload(
+            host="1.2.3.4",
+            port=22,
+            known_hosts_file="/nonexistent-known-hosts",
+            error=error,
+        )
+
+        self.assertEqual(
+            result["old_fingerprint"],
+            "SHA256:bDlDjl2mKfkBc1Pc35xHt5UjaczTd+GFMgSlZIMxYOM",
+        )
+        self.assertEqual(
+            result["new_fingerprint"],
+            "SHA256:qdRodMJfPYNdmGnqF0+cRKRPVfYsgCCzDQZKQhNP4FE",
+        )
+        run_mock.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -26,6 +26,37 @@ void main() {
       onboardingConnectionErrorHeadline(hostKeyMismatch: false),
       'Couldn’t connect to this server.',
     );
+    expect(
+      onboardingConnectionErrorHeadline(
+        hostKeyMismatch: false,
+        code: 'ENGINE_LAYOUT_TOO_NEW',
+      ),
+      'This server was set up by a newer version of Deploy Dash. '
+      'Update Deploy Dash on this computer, then try again.',
+    );
+    expect(
+      onboardingConnectionErrorHeadline(
+        hostKeyMismatch: false,
+        code: 'ENGINE_LAYOUT_UNVERSIONED',
+      ),
+      'This server was set up by an earlier version of Deploy Dash that did '
+      'not record how it was configured, so this version cannot manage it '
+      'safely. Use a fresh server, or contact support before continuing.',
+    );
+    expect(
+      onboardingConnectionErrorHeadline(
+        hostKeyMismatch: false,
+        code: 'ENGINE_SOMETHING_ELSE',
+      ),
+      'Couldn’t connect to this server.',
+    );
+    expect(
+      onboardingConnectionErrorHeadline(
+        hostKeyMismatch: true,
+        code: 'ENGINE_LAYOUT_TOO_NEW',
+      ),
+      'This server looks different than before.',
+    );
   });
 
   test('onboarding compatibility and finish labels explain next steps', () {
@@ -68,6 +99,15 @@ void main() {
     expect(
       onboardingSetupProgressDescription(isRunning: false, hasError: true),
       'Fix the issue below, then retry setup from this screen.',
+    );
+  });
+
+  test('missing fingerprints point the operator at the administrator', () {
+    expect(
+      hostKeyUnavailableFingerprintGuidance(),
+      'Deploy Dash could not read one of these fingerprints. Ask the person '
+      'who manages this server for its SSH host key fingerprint and compare '
+      'it before continuing.',
     );
   });
 

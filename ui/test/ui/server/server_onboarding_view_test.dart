@@ -14,7 +14,9 @@ import 'package:ui/models/app_user_attribute.dart';
 import 'package:ui/providers/telemetry_settings_provider.dart';
 import 'package:ui/services/app_analytics_service.dart';
 import 'package:ui/services/managed_ssh_key_service.dart';
+import 'package:ui/ui/server/server_onboarding_security.dart';
 import 'package:ui/ui/server/server_onboarding_view.dart';
+import 'package:ui/ui/server/server_onboarding_view_logic.dart';
 import 'package:ui/ui/system/app_forms.dart';
 import 'package:ui/ui/system/app_window_title.dart';
 
@@ -24,6 +26,7 @@ class _FakeServerNotifier extends ServerNotifier {
   _FakeServerNotifier({
     this.checkResult,
     this.checkError,
+    this.checkErrorPayload,
     this.setupResult,
     this.setupError,
     this.setupErrorPayload,
@@ -36,6 +39,7 @@ class _FakeServerNotifier extends ServerNotifier {
 
   final Map<String, dynamic>? checkResult;
   final String? checkError;
+  final Map<String, dynamic>? checkErrorPayload;
   // Mutable so a test can fail one setup run and succeed the next, proving
   // the retry carries the next attempt number.
   Map<String, dynamic>? setupResult;
@@ -75,6 +79,7 @@ class _FakeServerNotifier extends ServerNotifier {
       isLoading: false,
       result: checkResult,
       error: checkError,
+      errorPayload: checkErrorPayload,
       taskType: ServerTaskType.verification,
     );
   }
@@ -704,6 +709,38 @@ void main() {
     );
   });
 
+  testWidgets('a refused layout names the reason on the connection form', (
+    tester,
+  ) async {
+    final notifier = _FakeServerNotifier(
+      checkError: 'Server check failed.',
+      checkErrorPayload: const <String, dynamic>{
+        'code': 'ENGINE_LAYOUT_TOO_NEW',
+        'stage': 'check_layout_version',
+      },
+    );
+    await _pumpOnboarding(tester, serverNotifier: notifier, firstRun: true);
+
+    await tester.tap(find.byKey(const Key('server-onboarding-start-button')));
+    await tester.pumpAndSettle();
+    await _fillCredentialForm(tester);
+    await tester.tap(find.byKey(const Key('server-check-button')));
+    await tester.pumpAndSettle();
+
+    const reason =
+        'This server was set up by a newer version of Deploy Dash. '
+        'Update Deploy Dash on this computer, then try again.';
+    expect(find.byKey(const Key('server-check-error-status')), findsOneWidget);
+    expect(find.text(reason), findsOneWidget);
+    expect(find.text('Couldn’t connect to this server.'), findsNothing);
+    expect(
+      tester
+          .getSemantics(find.byKey(const Key('server-check-error-status')))
+          .label,
+      contains('newer version of Deploy Dash'),
+    );
+  });
+
   testWidgets('keyboard focus advances through password connection flow', (
     tester,
   ) async {
@@ -1038,6 +1075,66 @@ void main() {
     expect(pendingSaves, 1);
     expect(notifier.setupCalls, 1);
     expect(handoffs, 0);
+    expect(find.text('Setup needs attention'), findsOneWidget);
+    expect(find.text('Choose services'), findsNothing);
+  });
+
+  testWidgets('failed setup after a verified handoff adopts the managed key', (
+    tester,
+  ) async {
+    var handoffs = 0;
+    String? handoffUser;
+    String? handoffKey;
+    ServerAuthMethod? handoffMethod;
+    final notifier = _FakeServerNotifier(
+      checkResult: _successfulCheckResult(),
+      setupResult: const <String, dynamic>{'status': 'error'},
+      setupError: 'Setup failed at part3_step11_docker_install',
+      setupErrorPayload: const <String, dynamic>{
+        'code': 'ENGINE_OPERATION_FAILED',
+        'stage': 'execute_operations',
+        'failed_step_id': 'part3_step11_docker_install',
+        'managed_handoff_verified': true,
+        'managed_connection': <String, dynamic>{
+          'username': 'ubuntu',
+          'port': 22,
+        },
+      },
+    );
+    await _pumpOnboarding(
+      tester,
+      serverNotifier: notifier,
+      onSavePendingServer: (draft, result) async => _pendingServer(),
+      onAdoptManagedIdentity:
+          ({
+            required serverId,
+            required sshUser,
+            required authMethod,
+            privateKey,
+            publicKey,
+            managedUserPassword,
+          }) async {
+            handoffs += 1;
+            handoffUser = sshUser;
+            handoffMethod = authMethod;
+            handoffKey = privateKey;
+          },
+    );
+
+    await _fillCredentialForm(tester);
+    await tester.tap(find.byKey(const Key('server-check-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('server-save-button')));
+    await tester.pumpAndSettle();
+
+    // The bootstrap credential is dead (hardening ran), so the verified
+    // managed identity is persisted for the retry -- but services stay
+    // gated on an actual successful setup.
+    expect(handoffs, 1);
+    expect(handoffUser, 'ubuntu');
+    expect(handoffMethod, ServerAuthMethod.sshKey);
+    expect(handoffKey, isNotNull);
+    expect(handoffKey, isNot(contains('secret')));
     expect(find.text('Setup needs attention'), findsOneWidget);
     expect(find.text('Choose services'), findsNothing);
   });
@@ -2288,6 +2385,71 @@ void main() {
     );
   });
 
+  testWidgets('host key dialog shows the fingerprints from the check', (
+    tester,
+  ) async {
+    final notifier = _FakeServerNotifier(
+      checkError: 'SSH host key mismatch detected.',
+      checkErrorPayload: const <String, dynamic>{
+        'host_key_confirmation_required': true,
+        'host_key_mismatch': <String, dynamic>{
+          'host': '203.0.113.10',
+          'port': 22,
+          'old_fingerprint': 'SHA256:savedidentity',
+          'new_fingerprint': 'SHA256:replacementidentity',
+        },
+      },
+      refreshHostKeyResult: true,
+    );
+    await _pumpOnboarding(tester, serverNotifier: notifier);
+
+    await _fillCredentialForm(tester);
+    await tester.tap(find.byKey(const Key('server-check-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('server-accept-host-key-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Confirm this server change'), findsOneWidget);
+    expect(
+      find.text('Saved fingerprint: SHA256:savedidentity'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('New fingerprint: SHA256:replacementidentity'),
+      findsOneWidget,
+    );
+    expect(find.text(hostKeyUnavailableFingerprintGuidance()), findsNothing);
+  });
+
+  testWidgets('host key dialog guides verification without fingerprints', (
+    tester,
+  ) async {
+    final notifier = _FakeServerNotifier(
+      checkError: 'SSH host key mismatch detected.',
+      refreshHostKeyResult: true,
+    );
+    await _pumpOnboarding(tester, serverNotifier: notifier);
+
+    await _fillCredentialForm(tester);
+    await tester.tap(find.byKey(const Key('server-check-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('server-accept-host-key-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Confirm this server change'), findsOneWidget);
+    expect(
+      find.text('Saved fingerprint: $hostKeyFingerprintUnavailable'),
+      findsOneWidget,
+    );
+    expect(find.text(hostKeyUnavailableFingerprintGuidance()), findsOneWidget);
+    // The operator may have verified out of band; blocking Continue would
+    // strand them with no way forward.
+    final confirmButton = tester.widget<FilledButton>(
+      find.byKey(const Key('server-host-key-change-confirm-button')),
+    );
+    expect(confirmButton.onPressed, isNotNull);
+  });
+
   testWidgets('host key mismatch opens confirmation modal and retries check', (
     tester,
   ) async {
@@ -2406,6 +2568,44 @@ void main() {
     expect(domainsEnabled, isFalse);
     expect(selectedPostgresVersion, '18');
     expect(selectedExtensions, contains('vector'));
+  });
+
+  testWidgets('Services selection failure stays retryable with feedback', (
+    tester,
+  ) async {
+    var attempts = 0;
+    await _pumpOnboarding(
+      tester,
+      serverNotifier: _FakeServerNotifier(),
+      initialStep: 'services_selection',
+      onCompleteServiceSelection:
+          ({
+            required bool enableEmailAccounts,
+            required bool enableDomains,
+            required bool enableDatabases,
+            required String postgresVersion,
+            required List<String> postgresExtensions,
+          }) async {
+            attempts += 1;
+            throw Exception('database engine unreachable');
+          },
+    );
+
+    await tester.tap(
+      find.byKey(const Key('services-selection-continue-button')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(attempts, 1);
+    expect(
+      find.textContaining('Failed to complete service selection'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('database engine unreachable'), findsOneWidget);
+    final retryButton = tester.widget<FilledButton>(
+      find.byKey(const Key('services-selection-continue-button')),
+    );
+    expect(retryButton.onPressed, isNotNull);
   });
 
   testWidgets('Services selection keeps email and domains toggles disabled', (
@@ -2683,6 +2883,44 @@ void main() {
       expect(notifier.setupCalls, 1);
       expect(notifier.lastSetupPassword, 'bootstrap-secret');
       expect(handoffServerId, 'server-pending-1');
+      expect(find.text('Choose services'), findsOneWidget);
+    });
+
+    testWidgets('retry after a verified handoff uses the managed key', (
+      tester,
+    ) async {
+      final notifier = _FakeServerNotifier(
+        setupResult: const <String, dynamic>{'status': 'success'},
+      );
+      const managedPayload = <String, dynamic>{
+        'host': '203.0.113.10',
+        'port': 22,
+        'username': 'ubuntu',
+        'private_key': 'managed-key-material',
+      };
+      await _pumpOnboarding(
+        tester,
+        serverNotifier: notifier,
+        retryServerId: 'server-pending-1',
+        catalogState: pendingCatalog(),
+        resolvePayload: (server) async => managedPayload,
+        onAdoptManagedIdentity:
+            ({
+              required serverId,
+              required sshUser,
+              required authMethod,
+              privateKey,
+              publicKey,
+              managedUserPassword,
+            }) async {},
+      );
+      await tester.pumpAndSettle();
+
+      // Hardening already disabled the bootstrap route: the retry reaches
+      // the host through the persisted managed identity.
+      expect(notifier.setupCalls, 1);
+      expect(notifier.lastSetupPrivateKey, 'managed-key-material');
+      expect(notifier.lastSetupPassword, isNull);
       expect(find.text('Choose services'), findsOneWidget);
     });
 

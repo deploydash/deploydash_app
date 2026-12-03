@@ -13,12 +13,29 @@ String onboardingCheckConnectionLabel({required bool isLoading}) {
   return isLoading ? 'Checking connection...' : 'Check connection';
 }
 
-String onboardingConnectionErrorHeadline({required bool hostKeyMismatch}) {
+String onboardingConnectionErrorHeadline({
+  required bool hostKeyMismatch,
+  String? code,
+}) {
   if (hostKeyMismatch) {
     return 'This server looks different than before.';
   }
+  final codedSummary = _codedFailureSummaries[code];
+  if (codedSummary != null) {
+    return codedSummary;
+  }
   return 'Couldn’t connect to this server.';
 }
+
+/// Guidance shown in the host-key dialog when a fingerprint is missing.
+///
+/// Collection can legitimately fail -- an unreadable known-hosts entry, a
+/// blocked rescan -- and the operator still needs a way to verify the
+/// server's identity before deciding.
+String hostKeyUnavailableFingerprintGuidance() =>
+    'Deploy Dash could not read one of these fingerprints. Ask the person '
+    'who manages this server for its SSH host key fingerprint and compare '
+    'it before continuing.';
 
 String onboardingCompatibilityHeading() => 'What we’ll check';
 

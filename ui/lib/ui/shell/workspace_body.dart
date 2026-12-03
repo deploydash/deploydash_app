@@ -179,9 +179,12 @@ class WorkspaceBody extends StatelessWidget {
     final showFirstRunWizard =
         this.showFirstRunWizard && mode != WorkspaceMode.home;
     // Loading windows (the early save's own flip, a reload) must not
-    // unmount a held-up first-run wizard: it remounts blank and saves
-    // the server a second time.
-    if (isServerLoading && !showFirstRunWizard) {
+    // unmount a held-up wizard: it remounts blank, drops the in-flight
+    // save, and saves the server a second time. This holds the first-run
+    // wizard and the additional-server wizard alike.
+    final holdsOnboardingWizard =
+        showFirstRunWizard || mode == WorkspaceMode.addServer;
+    if (isServerLoading && !holdsOnboardingWizard) {
       return const Center(child: CircularProgressIndicator());
     }
 
@@ -208,6 +211,7 @@ class WorkspaceBody extends StatelessWidget {
           onSavePendingServer: onSavePendingServer,
           onUpdatePendingServer: onUpdatePendingServer,
           onAdoptManagedIdentity: onAdoptManagedIdentity,
+          onCompleteServiceSelection: onCompleteServiceSelection,
         ),
       );
     }

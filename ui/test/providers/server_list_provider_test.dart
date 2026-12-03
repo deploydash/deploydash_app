@@ -48,6 +48,7 @@ void main() {
   late FakeAnalyticsService analytics;
   late Map<String, dynamic>? workflowConnection;
   late Map<String, dynamic>? workflowSettings;
+  late int workflowCalls;
   late int serverStateResetCount;
 
   setUp(() {
@@ -56,6 +57,7 @@ void main() {
     analytics = FakeAnalyticsService();
     workflowConnection = null;
     workflowSettings = null;
+    workflowCalls = 0;
     serverStateResetCount = 0;
     container = ProviderContainer(
       overrides: [
@@ -76,6 +78,7 @@ void main() {
           required settings,
           required onEvent,
         }) async {
+          workflowCalls += 1;
           workflowConnection = connection;
           workflowSettings = settings;
           onEvent(<String, dynamic>{
@@ -313,6 +316,7 @@ void main() {
       expect(config.postgresVersion, '18');
       expect(config.enabledExtensions, ['postgis', 'vector']);
       expect(config.superuserPassword, 'generated-postgres-service-password');
+      expect(workflowCalls, 1);
       expect(workflowConnection, <String, dynamic>{'host': saved.host});
       expect(workflowSettings?['postgres_version'], '18');
       expect(

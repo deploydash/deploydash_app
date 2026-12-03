@@ -1,5 +1,9 @@
 import json
+import subprocess
+import sys
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -10,6 +14,7 @@ from pyinfra.api.exceptions import ConnectError
 
 from engine import handle_request
 from orchestrator.firewall_ufw import parse_ufw_probe, probe_ufw
+from orchestrator.infra_parts import overview
 from orchestrator.infra_parts.overview import (
     _probe_setup_reachability,
     _probe_ubuntu_package_sources,
@@ -197,6 +202,85 @@ class AptCompatibilityProbeTest(unittest.TestCase):
                 {"passed": False, "actual": "Could not run APT on this server."},
             )
 
+    def test_only_the_signed_release_probe_revalidates(self):
+        specs = {spec["id"]: spec for spec in overview._reachability_probe_specs()}
+        self.assertIn("github_releases_reachable", specs)
+        self.assertTrue(specs["github_releases_reachable"]["revalidate"])
+        for probe_id, spec in specs.items():
+            if probe_id == "github_releases_reachable":
+                continue
+            with self.subTest(probe_id=probe_id):
+                self.assertFalse(spec["revalidate"])
+
+    def test_github_probe_revalidates_a_stale_cached_response_once(self):
+        asset_hits = []
+        plain_hits = []
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/asset":
+                    asset_hits.append(dict(self.headers))
+                    if len(asset_hits) == 1:
+                        self.send_response(618)
+                        self.end_headers()
+                        self.wfile.write(b"stale cache")
+                        return
+                    body = b"fresh asset"
+                elif self.path == "/plain":
+                    plain_hits.append(dict(self.headers))
+                    self.send_response(500)
+                    self.end_headers()
+                    self.wfile.write(b"broken")
+                    return
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), _Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            probes = [
+                {
+                    "id": "github_releases_reachable",
+                    "url": f"http://127.0.0.1:{port}/asset",
+                    "revalidate": True,
+                },
+                {
+                    "id": "docker_hub_registry_reachable",
+                    "url": f"http://127.0.0.1:{port}/plain",
+                    "revalidate": False,
+                },
+            ]
+            source = overview._render_reachability_probe_python()
+            rendered = subprocess.run(
+                [sys.executable, "-c", source, json.dumps(probes), "noble"],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        finally:
+            server.shutdown()
+            thread.join(timeout=10)
+
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        self.assertIn("github_releases_reachable_passed=1", rendered.stdout)
+        self.assertIn("docker_hub_registry_reachable_passed=0", rendered.stdout)
+        self.assertEqual(len(asset_hits), 2)
+        self.assertEqual(len(plain_hits), 1)
+        self.assertIsNone(asset_hits[0].get("Cache-Control"))
+        self.assertEqual(asset_hits[1].get("Cache-Control"), "no-cache")
+        self.assertEqual(asset_hits[1].get("Pragma"), "no-cache")
+
 
 class TestSSHConnectivity(unittest.TestCase):
     def test_ufw_probe_parser_and_failure_boundaries(self):
@@ -351,6 +435,54 @@ class TestSSHConnectivity(unittest.TestCase):
         self.assertEqual(result["code"], "ENGINE_AUTH_FAILED")
         self.assertIn("identity looks different", result["msg"])
         self.assertIn("host_key_mismatch", result)
+
+    @patch("engine.create_runtime_session")
+    @patch("engine.engine_runtime_common.subprocess.run")
+    def test_handle_request_check_reports_handshake_fingerprints_without_binaries(
+        self,
+        mock_subprocess_run,
+        mock_create_runtime_session,
+    ):
+        # The installed app cannot assume workstation SSH tools exist: the
+        # failed handshake already carries both keys, so the payload must
+        # not need ssh-keygen or ssh-keyscan to name them.
+        mock_subprocess_run.side_effect = FileNotFoundError("ssh-keygen")
+        cause = Exception("Host key for 1.2.3.4 does not match.")
+        cause.got_key = SimpleNamespace(asbytes=lambda: b"got-raw")
+        cause.expected_key = SimpleNamespace(asbytes=lambda: b"expected-raw")
+        try:
+            try:
+                raise cause
+            except Exception as chained:
+                raise ConnectError(
+                    "SSH host key error (Host key for 1.2.3.4 does not match.)",
+                ) from chained
+        except ConnectError as caught:
+            mismatch = caught
+        mock_create_runtime_session.side_effect = mismatch
+
+        payload = json.dumps(
+            {
+                "action": "run_workflow",
+                "workflow_id": "server",
+                "operation_id": "check",
+                "ip": "1.2.3.4",
+                "username": "user",
+                "password": "pwd",
+            }
+        )
+        result = json.loads(handle_request(payload))
+
+        self.assertEqual(result["status"], "error")
+        self.assertTrue(result["host_key_confirmation_required"])
+        self.assertEqual(
+            result["host_key_mismatch"]["old_fingerprint"],
+            "SHA256:bDlDjl2mKfkBc1Pc35xHt5UjaczTd+GFMgSlZIMxYOM",
+        )
+        self.assertEqual(
+            result["host_key_mismatch"]["new_fingerprint"],
+            "SHA256:qdRodMJfPYNdmGnqF0+cRKRPVfYsgCCzDQZKQhNP4FE",
+        )
 
     @patch("engine.engine_runtime_common.subprocess.run")
     def test_handle_request_refresh_server_host_key_success(self, mock_subprocess_run):

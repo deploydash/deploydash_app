@@ -46,6 +46,10 @@ class TestRailpackContract(unittest.TestCase):
         )
         self.assertIn("sha256sum -c -", command)
         self.assertIn("install -m 0755", command)
+        # A stale cache must not serve the pinned asset: provisioning
+        # revalidates the same way the compatibility probe does.
+        self.assertIn("Cache-Control: no-cache", command)
+        self.assertIn("Pragma: no-cache", command)
 
     def test_version_guard_explains_server_tooling_remediation(self):
         command = railpack_contract.render_railpack_version_guard_command()
