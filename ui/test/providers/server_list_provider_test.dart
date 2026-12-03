@@ -239,6 +239,61 @@ void main() {
   );
 
   test(
+    'service completion heals a stale-empty catalog before operating',
+    () async {
+      container.read(serverCatalogProvider);
+      await _waitForLoaded(container);
+      // The row lands after the initial load: exactly the first-run shape
+      // where Continue found nothing in memory (v1.2.2 slim gates).
+      await repository.createServer(draft: _draft('Prod-01'), specs: _specs());
+      final actions = container.read(serverOnboardingActionsProvider);
+
+      final config = await actions.completeServiceSelection(
+        enableEmailAccounts: false,
+        enableDomains: false,
+        enableDatabases: false,
+        postgresVersion: '18',
+        postgresExtensions: const [],
+        onEvent: (_) {},
+      );
+
+      expect(config.postgresVersion, '18');
+      expect(
+        container.read(serverCatalogProvider).selectedServer?.name,
+        'Prod-01',
+      );
+    },
+  );
+
+  test(
+    'service completion surfaces refresh failures instead of masking them',
+    () async {
+      container.read(serverCatalogProvider);
+      await _waitForLoaded(container);
+      repository.throwOnList = Exception('disk is gone');
+      final actions = container.read(serverOnboardingActionsProvider);
+
+      await expectLater(
+        actions.completeServiceSelection(
+          enableEmailAccounts: false,
+          enableDomains: false,
+          enableDatabases: false,
+          postgresVersion: '18',
+          postgresExtensions: const [],
+          onEvent: (_) {},
+        ),
+        throwsA(
+          predicate(
+            (error) =>
+                error.toString().contains('disk is gone') &&
+                !error.toString().contains('No server selected'),
+          ),
+        ),
+      );
+    },
+  );
+
+  test(
     'updatePendingServer surfaces update failures without moving the step',
     () async {
       container.read(serverCatalogProvider);
@@ -846,6 +901,7 @@ class _FakeServerRepository implements ServerRepository {
   Object? throwOnCreate;
   Object? throwOnDelete;
   Object? throwOnUpdate;
+  Object? throwOnList;
 
   String? adoptedServerId;
   int updateCalls = 0;
@@ -996,6 +1052,10 @@ class _FakeServerRepository implements ServerRepository {
 
   @override
   Future<List<Server>> listServers() async {
+    final error = throwOnList;
+    if (error != null) {
+      throw error;
+    }
     final copy = [..._servers];
     copy.sort((left, right) => left.name.compareTo(right.name));
     return copy;

@@ -2068,6 +2068,7 @@ Future<bool> _validatePassphraseForFile(
   }
   final database = sqlite.sqlite3.open(file.path);
   try {
+    configureAppDatabaseBusyTimeout(database);
     configureAppDatabaseEncryption(database, passphrase: trimmedPassphrase);
     database.select('SELECT COUNT(*) AS c FROM sqlite_master;');
     return true;
@@ -2213,6 +2214,7 @@ LazyDatabase _openConnection({String? passphrase}) {
     final executor = NativeDatabase.createInBackground(
       file,
       setup: (rawDb) {
+        configureAppDatabaseBusyTimeout(rawDb);
         if (normalizedPassphrase == null || normalizedPassphrase.isEmpty) {
           return;
         }
@@ -2226,6 +2228,22 @@ LazyDatabase _openConnection({String? passphrase}) {
 
 Future<File> Function()? _databaseFileResolverOverride;
 String? _lastAppDatabasePassphraseCreationFailure;
+
+/// How long a connection waits on a locked database before failing.
+///
+/// SQLite defaults to failing immediately with SQLITE_BUSY. Without a
+/// timeout, any transient contention — overlapping startup connections,
+/// a restart landing while the old process still holds the file — fails
+/// reads that a moment of patience would have served (v1.2.2 slim gates).
+const appDatabaseBusyTimeoutMs = 5000;
+
+/// Puts a raw connection into the app's lock-wait configuration.
+///
+/// Applies to every connection, encrypted or not: contention is about
+/// concurrent access, not encryption.
+void configureAppDatabaseBusyTimeout(sqlite.Database rawDb) {
+  rawDb.execute('PRAGMA busy_timeout = $appDatabaseBusyTimeoutMs;');
+}
 
 /// Puts a raw connection into the app's encryption configuration.
 ///
@@ -2366,6 +2384,7 @@ Future<void> enforceSqliteBackupFormatVersion({
 
   final database = sqlite.sqlite3.open(sourceFile.path);
   try {
+    configureAppDatabaseBusyTimeout(database);
     configureAppDatabaseEncryption(database, passphrase: passphrase.trim());
     final tableRows = database.select(
       "SELECT name FROM sqlite_master WHERE type = 'table' "

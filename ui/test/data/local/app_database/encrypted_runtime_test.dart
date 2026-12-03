@@ -91,6 +91,16 @@ void main() {
       expect(encryptedSqliteAvailable, isTrue);
     }, skip: !sqliteAvailable);
 
+    test('waits on locked databases instead of failing fast', () {
+      final database = sqlite.sqlite3.openInMemory();
+      addTearDown(database.close);
+
+      configureAppDatabaseBusyTimeout(database);
+
+      final rows = database.select('PRAGMA busy_timeout;');
+      expect(rows.first.columnAt(0), 5000);
+    });
+
     test('rejects SQLite runtimes without an encryption cipher', () {
       final database = sqlite.sqlite3.openInMemory();
       addTearDown(database.close);

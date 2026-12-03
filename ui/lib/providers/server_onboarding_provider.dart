@@ -162,7 +162,15 @@ class ServerOnboardingActions {
     required ServerOnboardingEventWriter onEvent,
   }) async {
     final catalog = _ref.read(serverCatalogProvider.notifier);
-    final server = _ref.read(serverCatalogProvider).selectedServer;
+    // Heal in-memory/DB skew before operating: an early catalog load can
+    // complete after the onboarding save lands, leaving first-run Continue
+    // with an empty list for a server that is saved (v1.2.2 slim gates).
+    await catalog.refresh();
+    final catalogState = _ref.read(serverCatalogProvider);
+    if (catalogState.error != null) {
+      throw Exception(catalogState.error);
+    }
+    final server = catalogState.selectedServer;
     if (server == null) {
       throw Exception('No server selected for service setup.');
     }
