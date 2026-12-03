@@ -1,12 +1,53 @@
-name: Linux QA host preflight
+name: Linux QA rehearsal tools
 
 on:
   workflow_dispatch:
     inputs:
       qa-commit:
-        description: Full commit SHA of deploydash_qa containing the Linux host probe
+        description: Full commit SHA of deploydash_qa containing the Linux QA tools
         required: true
         type: string
+      build_candidate:
+        description: Build an amd64 Debian artifact instead of probing hosts
+        type: boolean
+        default: false
+      installed_rehearsal:
+        description: Run one selected installed QA case from a measured candidate
+        type: boolean
+        default: false
+      candidate_run:
+        description: Candidate build run ID
+        type: string
+        required: false
+      candidate_attempt:
+        description: Candidate build attempt
+        type: string
+        required: false
+      candidate_commit:
+        description: Full candidate source commit
+        type: string
+        required: false
+      qa_variant:
+        description: Local QA matrix variant
+        type: string
+        default: noble-alternate-mirror
+      qa_case:
+        description: Case ID to run with its prerequisites
+        type: string
+        default: J0.install
+      qa_host:
+        description: GitHub-hosted Ubuntu runner
+        type: choice
+        options: [ubuntu-24.04, ubuntu-22.04]
+        default: ubuntu-24.04
+      build_name:
+        description: Optional rehearsal build version name
+        type: string
+        required: false
+      build_number:
+        description: Optional rehearsal build number
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -16,8 +57,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate-mode:
+    name: Validate rehearsal mode
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Reject conflicting modes
+        shell: bash
+        env:
+          BUILD_CANDIDATE: ${{ inputs.build_candidate }}
+          INSTALLED_REHEARSAL: ${{ inputs.installed_rehearsal }}
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_CANDIDATE" != true || "$INSTALLED_REHEARSAL" != true ]] || {
+            echo 'Choose either a candidate build or an installed rehearsal.' >&2
+            exit 1
+          }
+
   preflight:
     name: Multipass host preflight (${{ matrix.host }})
+    if: ${{ !inputs.build_candidate && !inputs.installed_rehearsal }}
     runs-on: ${{ matrix.host }}
     timeout-minutes: 75
     strategy:
@@ -61,12 +119,9 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
 
-      - name: Install Multipass
+      - name: Set up Multipass
         shell: bash
-        run: |
-          set -euo pipefail
-          sudo snap install multipass
-          multipass version
+        run: bash qa/e2e/runners/setup_github_multipass.sh
 
       - name: Boot and clean up both QA guests
         shell: bash
@@ -74,12 +129,12 @@ jobs:
           HOST_RELEASE: ${{ matrix.release }}
         run: |
           set -euo pipefail
-          uv run --no-project --python 3.13.14 \
+          sg "$MULTIPASS_RUN_GROUP" -c 'uv run --no-project --python 3.13.14 \
             bash qa/e2e/runners/probe_linux_host.sh \
             --host-ubuntu "$HOST_RELEASE" \
             --desktop-ubuntu 24.04 \
             --managed-ubuntu 24.04 \
-            --report-dir qa/e2e/local/runs/host-preflight
+            --report-dir qa/e2e/local/runs/host-preflight'
 
       - name: Summarize host preflight
         if: always()
@@ -94,3 +149,246 @@ jobs:
             status="$(jq -er '.status | select(. == "passed" or . == "failed")' "$report")"
           fi
           printf 'Ubuntu %s host preflight: %s\n' "$HOST_RELEASE" "$status" >> "$GITHUB_STEP_SUMMARY"
+
+  candidate:
+    name: Build Linux rehearsal candidate
+    if: ${{ inputs.build_candidate && !inputs.installed_rehearsal }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      DEB_ARCHITECTURE: amd64
+      ORCHESTRATOR_PACKAGE_SOURCE: local-wheel
+      ORCHESTRATOR_ALLOW_LOCAL_FALLBACK: "0"
+    steps:
+      - name: Validate branch and private QA revision
+        shell: bash
+        env:
+          QA_COMMIT: ${{ inputs.qa-commit }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_TYPE" == branch ]] || { echo 'Rehearsal builds require a branch.' >&2; exit 1; }
+          [[ "$QA_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo 'Supply a full lowercase QA commit SHA.' >&2; exit 1; }
+
+      - name: Mask consumed secrets
+        shell: bash
+        run: |
+          echo "::add-mask::${{ secrets.QA_SUITE_DEPLOY_KEY }}"
+          echo "::add-mask::${{ secrets.DEPLOYDASH_GITHUB_CLIENT_ID }}"
+          echo "::add-mask::${{ secrets.DEPLOYDASH_GITHUB_CLIENT_SECRET }}"
+          echo "::add-mask::${{ secrets.DEPLOYDASH_SHOW_MANUAL_GITHUB_CALLBACK }}"
+          echo "::add-mask::${{ secrets.DEPLOYDASH_GITHUB_ENABLE_DEPLOY_KEY_WRITE }}"
+          echo "::add-mask::${{ secrets.DEPLOYDASH_AMPLITUDE_API_KEY }}"
+
+      - name: Check out the app
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Check out the pinned private QA tools
+        uses: actions/checkout@v5
+        with:
+          repository: deploydash/deploydash_qa
+          ref: ${{ inputs.qa-commit }}
+          ssh-key: ${{ secrets.QA_SUITE_DEPLOY_KEY }}
+          path: qa-private
+          persist-credentials: false
+
+      - name: Verify both checkouts
+        shell: bash
+        env:
+          QA_COMMIT: ${{ inputs.qa-commit }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C qa-private rev-parse HEAD)" = "$QA_COMMIT"
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13.14"
+
+      - name: Validate GitHub OAuth and create CI Dart defines
+        uses: ./.github/actions/ci-dart-defines
+        with:
+          github-client-id: ${{ secrets.DEPLOYDASH_GITHUB_CLIENT_ID }}
+          github-client-secret: ${{ secrets.DEPLOYDASH_GITHUB_CLIENT_SECRET }}
+          show-manual-github-callback: ${{ secrets.DEPLOYDASH_SHOW_MANUAL_GITHUB_CALLBACK }}
+          github-enable-deploy-key-write: ${{ secrets.DEPLOYDASH_GITHUB_ENABLE_DEPLOY_KEY_WRITE }}
+          amplitude-api-key: ${{ secrets.DEPLOYDASH_AMPLITUDE_API_KEY }}
+
+      - name: Set up Flutter
+        uses: ./.github/actions/setup-flutter
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Set the backend bundle Python interpreter
+        shell: bash
+        run: |
+          set -euo pipefail
+          # uv-managed interpreters are relocatable builds. A bare find can
+          # return the hosted toolcache interpreter whose absolute RUNPATH
+          # breaks the staged bundle on every install (see #117).
+          uv python install 3.13
+          python_path="$(uv python find --managed-python 3.13)"
+          test -x "$python_path"
+          printf 'ORCHESTRATOR_VENV_PYTHON=%s\n' "$python_path" >> "$GITHUB_ENV"
+
+      - name: Install Linux packaging dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev dbus-x11 x11-utils xvfb
+
+      - name: Resolve build metadata
+        shell: bash
+        env:
+          INPUT_BUILD_NAME: ${{ inputs.build_name }}
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+        run: python3 orchestrator/scripts/resolve_build_metadata.py
+
+      - name: Build the production-configured Debian package
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd ui
+          flutter config --enable-linux-desktop
+          flutter pub get
+          bash scripts/build_deb.sh
+
+      - name: Prepare the exact candidate and measured receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=(ui/build/deb/*.deb)
+          [[ ${#packages[@]} -eq 1 ]] || { echo 'Expected exactly one Debian package.' >&2; exit 1; }
+          mkdir -m 700 "$RUNNER_TEMP/linux-qa-candidate"
+          install -m 600 "${packages[0]}" "$RUNNER_TEMP/linux-qa-candidate/"
+          candidate="$RUNNER_TEMP/linux-qa-candidate/$(basename "${packages[0]}")"
+          python3 qa-private/qa/e2e/harnesses/desktop_release/linux_candidate_handoff.py create \
+            --package "$candidate" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --source-commit "$GITHUB_SHA" > "$RUNNER_TEMP/linux-qa-candidate/build-receipt.json"
+          printf 'Linux rehearsal candidate built for commit `%s` (run %s, attempt %s).\n' \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the non-publishing candidate artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: linux-qa-amd64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/linux-qa-candidate/
+          if-no-files-found: error
+          retention-days: 3
+
+  installed:
+    name: Installed Linux rehearsal (${{ inputs.qa_host }})
+    if: ${{ inputs.installed_rehearsal && !inputs.build_candidate }}
+    runs-on: ${{ inputs.qa_host }}
+    timeout-minutes: 180
+    permissions:
+      actions: read
+      contents: read
+    env:
+      QA_COMMIT: ${{ inputs.qa-commit }}
+      BUILD_RUN: ${{ inputs.candidate_run }}
+      BUILD_ATTEMPT: ${{ inputs.candidate_attempt }}
+      SOURCE_COMMIT: ${{ inputs.candidate_commit }}
+      QA_VARIANT: ${{ inputs.qa_variant }}
+      QA_CASE: ${{ inputs.qa_case }}
+    steps:
+      - name: Mask the private QA checkout key
+        shell: bash
+        run: echo "::add-mask::${{ secrets.QA_SUITE_DEPLOY_KEY }}"
+
+      - name: Validate rehearsal inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == deploydash/deploydash_app && "$GITHUB_REF_TYPE" == branch ]]
+          [[ "$QA_COMMIT" =~ ^[0-9a-f]{40}$ && "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$BUILD_RUN" =~ ^[1-9][0-9]*$ && "$BUILD_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          [[ "$QA_VARIANT" =~ ^[a-z0-9-]+$ && "$QA_CASE" =~ ^J([0-9]|1[0-7])\.[a-z][a-z0-9_]*$ ]]
+
+      - name: Check out the pinned private QA tools
+        uses: actions/checkout@v5
+        with:
+          repository: deploydash/deploydash_qa
+          ref: ${{ inputs.qa-commit }}
+          ssh-key: ${{ secrets.QA_SUITE_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - name: Verify the QA revision
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$QA_COMMIT"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Resolve candidate metadata through GitHub
+        id: candidate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/linux-qa-handoff"
+          mkdir -m 700 "$root"
+          name="linux-qa-amd64-${BUILD_RUN}-${BUILD_ATTEMPT}"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" > "$root/run.json"
+          gh api --method GET "/repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/artifacts" \
+            -f "name=$name" -F per_page=100 > "$root/artifacts.json"
+          jq -e --arg name "$name" '[.artifacts[] | select(.name == $name)] | if length == 1 then .[0] else error("expected one artifact") end' \
+            "$root/artifacts.json" > "$root/artifact.json"
+          artifact_id="$(jq -er '.id | select(type == "number" and . > 0)' "$root/artifact.json")"
+          [[ "$artifact_id" =~ ^[1-9][0-9]*$ ]]
+          printf 'artifact-id=%s\n' "$artifact_id" >> "$GITHUB_OUTPUT"
+          printf 'ARTIFACT_NAME=%s\n' "$name" >> "$GITHUB_ENV"
+
+      - name: Download the candidate
+        uses: actions/download-artifact@v6
+        with:
+          artifact-ids: ${{ steps.candidate.outputs.artifact-id }}
+          run-id: ${{ inputs.candidate_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/linux-qa-candidate
+
+      - name: Verify the build and archive identity
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.candidate.outputs.artifact-id }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/linux-qa-handoff"
+          curl --fail --silent --show-error --location \
+            -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$root/archive.zip"
+          shopt -s nullglob
+          packages=("$RUNNER_TEMP"/linux-qa-candidate/*.deb)
+          [[ ${#packages[@]} -eq 1 ]] || { echo 'Expected exactly one candidate package.' >&2; exit 1; }
+          uv run --no-project --python 3.13.14 python qa/e2e/harnesses/desktop_release/linux_candidate_handoff.py \
+            --run-metadata "$root/run.json" --artifact-metadata "$root/artifact.json" \
+            --archive "$root/archive.zip" --package "${packages[0]}" \
+            --run-id "$BUILD_RUN" --attempt "$BUILD_ATTEMPT" --source-commit "$SOURCE_COMMIT" \
+            --workflow .github/workflows/qa-linux-host-preflight.yml --artifact-name "$ARTIFACT_NAME" > "$root/verified.json"
+          printf 'CANDIDATE_DEB=%s\n' "${packages[0]}" >> "$GITHUB_ENV"
+          printf 'CANDIDATE_SHA=%s\n' "$(jq -er '.artifact_sha256' "$root/verified.json")" >> "$GITHUB_ENV"
+
+      - name: Set up Multipass
+        shell: bash
+        run: bash qa/e2e/runners/setup_github_multipass.sh
+
+      - name: Run the selected local installed journey
+        shell: bash
+        run: |
+          set -euo pipefail
+          sg "$MULTIPASS_RUN_GROUP" -c 'uv run --no-project --python 3.13.14 \
+            bash qa/e2e/runners/run_linux_full_matrix.sh \
+            --candidate-deb "$CANDIDATE_DEB" --source-commit "$SOURCE_COMMIT" \
+            --expected-sha256 "$CANDIDATE_SHA" --variant "$QA_VARIANT" --case "$QA_CASE"'
+
+      - name: Summarize rehearsal scope
+        if: always()
+        shell: bash
+        run: |
+          printf 'Installed rehearsal selected one local case and its prerequisites; it does not authorize publication or establish a full matrix pass.\n' >> "$GITHUB_STEP_SUMMARY"

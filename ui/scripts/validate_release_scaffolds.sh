@@ -557,14 +557,16 @@ grep -q './.github/actions/setup-flutter' "${GIT_ROOT}/.github/workflows/ci.yml"
 test -f "${GIT_ROOT}/.github/actions/ci-dart-defines/action.yml"
 grep -q './.github/actions/ci-dart-defines' "${GIT_ROOT}/.github/workflows/desktop-direct-builds.yml"
 grep -q './.github/actions/ci-dart-defines' "${GIT_ROOT}/.github/workflows/desktop-snap-build.yml"
+grep -q '^[[:space:]]*uses: ./.github/actions/ci-dart-defines' "${GIT_ROOT}/.github/workflows/qa-linux-host-preflight.yml"
 # The CI defines payload has exactly one owner: every producing job routes
 # through the shared action, no workflow inlines the payload, and no
-# workflow spells its own (relative) defines path. Four call sites: three
-# in desktop-direct-builds, one in desktop-snap-build. (The macOS E2E legs
+# workflow spells its own (relative) defines path. Five call sites: three
+# in desktop-direct-builds, one in desktop-snap-build and one in the QA build.
+# (The macOS E2E legs
 # moved to the private QA repo's release gate with the draft's deletion.)
 ci_defines_call_sites="$(grep -rh 'uses: ./.github/actions/ci-dart-defines' "${GIT_ROOT}/.github/workflows/"*.yml | wc -l)"
-if [[ "${ci_defines_call_sites}" -ne 4 ]]; then
-  echo "Expected 4 ci-dart-defines call sites, found ${ci_defines_call_sites}." >&2
+if [[ "${ci_defines_call_sites}" -ne 5 ]]; then
+  echo "Expected 5 ci-dart-defines call sites, found ${ci_defines_call_sites}." >&2
   exit 1
 fi
 if grep -q 'DART_DEFINES_FILE=config/' "${GIT_ROOT}/.github/workflows/"*.yml; then
