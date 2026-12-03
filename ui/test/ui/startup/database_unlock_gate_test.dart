@@ -443,6 +443,47 @@ void main() {
     expect(find.text('ready:correct-horse'), findsOneWidget);
   });
 
+  testWidgets('unlock suspends tracking before the shell builds', (
+    WidgetTester tester,
+  ) async {
+    // The stored switch is unreadable until the provider scope below builds
+    // its encrypted database. An automated driver can tap before the shell's
+    // post-unlock sync finishes, so the handoff itself must suspend the
+    // pre-unlock default-on first (#105).
+    final analytics = FakeAnalyticsService();
+    debugOverrideAppAnalyticsService(analytics);
+    try {
+      await tester.pumpWidget(
+        DatabaseUnlockGate(
+          databaseExists: () async => true,
+          validatePassphrase: (passphrase) async =>
+              passphrase == 'correct-horse',
+          enforceBackupFormatVersion: (passphrase) async {},
+          childBuilder: (passphrase) {
+            // The shell's first trackable moment: the provider scope
+            // exists here, but the stored-switch sync has not run yet.
+            appAnalyticsService.trackWorkspaceOpened(workspace: 'home');
+            return MaterialApp(home: Scaffold(body: Text('ready:$passphrase')));
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('database-passphrase-field')),
+        'correct-horse',
+      );
+      await tester.tap(find.byKey(const Key('database-passphrase-submit')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('ready:correct-horse'), findsOneWidget);
+      expect(analytics.lastSetTelemetryEnabled, isFalse);
+      expect(analytics.trackedEvents, isEmpty);
+    } finally {
+      debugOverrideAppAnalyticsService(null);
+    }
+  });
+
   testWidgets('unlock validator throw stays retryable', (
     WidgetTester tester,
   ) async {

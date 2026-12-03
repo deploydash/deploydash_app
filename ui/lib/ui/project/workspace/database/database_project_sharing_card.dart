@@ -40,11 +40,13 @@ class _ProjectDatabaseSharingCard extends StatelessWidget {
   const _ProjectDatabaseSharingCard({
     required this.state,
     required this.project,
+    required this.server,
     required this.projects,
   });
 
   final _DatabaseTabViewState state;
   final Project project;
+  final Server server;
   final List<Project> projects;
 
   @override
@@ -63,8 +65,15 @@ class _ProjectDatabaseSharingCard extends StatelessWidget {
               child: LinearProgressIndicator(),
             ),
           if (state._linkedProjectGroups.isEmpty)
-            const Text(
-              'This project is not linked to another project yet. Link projects when they are designed to trust each other and call private services directly.',
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'This project is not linked to another project yet. Link projects when they are designed to trust each other and call private services directly.',
+                ),
+                const SizedBox(height: 12),
+                _linkProjectButton(),
+              ],
             )
           else
             for (final group in state._linkedProjectGroups) ...[
@@ -107,12 +116,32 @@ class _ProjectDatabaseSharingCard extends StatelessWidget {
                             ],
                           ),
                         ),
+                        // coverage-gate: sharing_card_remove_button
+                        IconButton(
+                          key: Key('database-sharing-remove-link-${group.id}'),
+                          tooltip: 'Remove link',
+                          onPressed: () => state._confirmRemoveProjectLink(
+                            server: server,
+                            project: project,
+                            group: group,
+                            otherMemberNames: memberNames,
+                          ),
+                          icon: const Icon(
+                            Icons.link_off,
+                            semanticLabel: 'Remove link',
+                          ),
+                        ),
+                        // end coverage-gate
                       ],
                     ),
                   );
                 },
               ),
             ],
+          if (state._linkedProjectGroups.isNotEmpty) ...[
+            _linkProjectButton(),
+            const SizedBox(height: 8),
+          ],
           const SizedBox(height: 8),
           Text(
             'Database users are normal credentials. If you copy a credential into a linked project, that project can use it when the service permissions allow it.',
@@ -122,4 +151,19 @@ class _ProjectDatabaseSharingCard extends StatelessWidget {
       ),
     );
   }
+
+  // coverage-gate: sharing_card_link_button
+  FilledButton _linkProjectButton() {
+    return FilledButton.icon(
+      key: const Key('database-sharing-link-project-button'),
+      onPressed: () => state._showLinkProjectDialog(
+        server: server,
+        project: project,
+        projects: projects,
+      ),
+      icon: const Icon(Icons.add_link),
+      label: const Text('Link project'),
+    );
+  }
+  // end coverage-gate
 }

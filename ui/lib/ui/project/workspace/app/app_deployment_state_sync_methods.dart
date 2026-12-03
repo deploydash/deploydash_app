@@ -189,7 +189,7 @@ extension _AppDeploymentStateSyncMethods on _AppDeploymentSummaryState {
           .mirrorProjectFailureEvidence(project.id);
     });
     final primaryDomain = project.primaryDomain.trim();
-    _primaryDomainController.text = primaryDomain == 'Not configured'
+    _primaryDomainController.text = Project.isUnsetPrimaryDomain(primaryDomain)
         ? ''
         : primaryDomain;
     _branchController.text = project.deployBranch;

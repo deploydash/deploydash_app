@@ -497,5 +497,53 @@ void main() {
       expect(projects, hasLength(1));
       expect(projects.single.id, 'project-provider');
     }, skip: !sqliteAvailable);
+
+    test(
+      'the unset-domain placeholder round-trips in canonical form',
+      () async {
+        await repository.createProject(
+          const Project(
+            id: 'project-domainless',
+            name: 'Domainless',
+            type: 'Web app',
+            gitUrl: '',
+            primaryDomain: 'Not configured',
+            isActive: true,
+          ),
+        );
+
+        final projects = await repository.listProjects();
+        expect(projects.single.primaryDomain, 'Not configured');
+      },
+      skip: !sqliteAvailable,
+    );
+
+    test(
+      'a lowercased placeholder stored before the fix loads canonical',
+      () async {
+        await repository.createProject(
+          const Project(
+            id: 'project-legacy',
+            name: 'Legacy',
+            type: 'Web app',
+            gitUrl: '',
+            primaryDomain: 'legacy.example.com',
+            isActive: true,
+          ),
+        );
+        // Profiles saved before the canonicalization fix hold the placeholder
+        // lowercased by domain normalization.
+        await database.customStatement(
+          "UPDATE projects SET primary_domain = 'not configured' "
+          "WHERE id = 'project-legacy'",
+        );
+
+        final project = await repository.readProject('project-legacy');
+
+        expect(project, isNotNull);
+        expect(project!.primaryDomain, 'Not configured');
+      },
+      skip: !sqliteAvailable,
+    );
   });
 }

@@ -1376,6 +1376,7 @@ class _DatabaseTabViewState extends ConsumerState<_DatabaseTabView>
           _ProjectDatabaseSharingCard(
             state: this,
             project: selectedProject,
+            server: selectedServer,
             projects: allProjects,
           ),
         ],

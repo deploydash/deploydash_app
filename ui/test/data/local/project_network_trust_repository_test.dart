@@ -147,6 +147,114 @@ void main() {
       );
       expect(callerNamed.displayName, 'Backend pair');
     }, skip: !sqliteAvailable);
+
+    test('scoped removal leaves the project in its other groups', () async {
+      await projectRepository.createProject(
+        const Project(
+          id: 'project-gamma',
+          serverId: 'server-1',
+          name: 'Gamma',
+          type: 'Web app',
+          gitUrl: '',
+          primaryDomain: 'gamma.example.com',
+        ),
+      );
+      final pair = await repository.linkProjects(
+        serverId: 'server-1',
+        projectIds: const ['project-alpha', 'project-beta'],
+      );
+      final trio = await repository.linkProjects(
+        serverId: 'server-1',
+        projectIds: const ['project-alpha', 'project-beta', 'project-gamma'],
+      );
+
+      await repository.removeProjectFromGroup(
+        groupId: pair.id,
+        projectId: 'project-alpha',
+      );
+
+      expect(
+        await repository.listTrustNetworkNamesForProject('project-alpha'),
+        [trio.networkName],
+      );
+      expect(
+        await repository.listTrustNetworkNamesForProject('project-beta'),
+        contains(trio.networkName),
+      );
+    }, skip: !sqliteAvailable);
+
+    test('scoped removal deletes a pair group with its membership', () async {
+      final pair = await repository.linkProjects(
+        serverId: 'server-1',
+        projectIds: const ['project-alpha', 'project-beta'],
+      );
+
+      await repository.removeProjectFromGroup(
+        groupId: pair.id,
+        projectId: 'project-alpha',
+      );
+
+      expect(await repository.listGroupsForProject('project-alpha'), isEmpty);
+      expect(await repository.listGroupsForProject('project-beta'), isEmpty);
+      final rows = await database
+          .customSelect(
+            'SELECT id FROM project_network_groups WHERE id = ?',
+            variables: [Variable<String>(pair.id)],
+            readsFrom: {database.projectNetworkGroups},
+          )
+          .get();
+      expect(rows, isEmpty);
+    }, skip: !sqliteAvailable);
+
+    test('scoped removal keeps a group left with two members', () async {
+      await projectRepository.createProject(
+        const Project(
+          id: 'project-gamma',
+          serverId: 'server-1',
+          name: 'Gamma',
+          type: 'Web app',
+          gitUrl: '',
+          primaryDomain: 'gamma.example.com',
+        ),
+      );
+      final trio = await repository.linkProjects(
+        serverId: 'server-1',
+        projectIds: const ['project-alpha', 'project-beta', 'project-gamma'],
+      );
+
+      await repository.removeProjectFromGroup(
+        groupId: trio.id,
+        projectId: 'project-gamma',
+      );
+
+      final survivors = await repository.listGroupsForProject('project-alpha');
+      expect(survivors, hasLength(1));
+      expect(survivors.single.memberProjectIds, [
+        'project-alpha',
+        'project-beta',
+      ]);
+    }, skip: !sqliteAvailable);
+
+    test('scoped removal ignores unknown groups, guests, and blanks', () async {
+      final pair = await repository.linkProjects(
+        serverId: 'server-1',
+        projectIds: const ['project-alpha', 'project-beta'],
+      );
+
+      await repository.removeProjectFromGroup(
+        groupId: 'no-such-group',
+        projectId: 'project-alpha',
+      );
+      await repository.removeProjectFromGroup(
+        groupId: pair.id,
+        projectId: 'project-gamma',
+      );
+      await repository.removeProjectFromGroup(groupId: '  ', projectId: '  ');
+
+      final groups = await repository.listGroupsForProject('project-alpha');
+      expect(groups, hasLength(1));
+      expect(groups.single.memberProjectIds, ['project-alpha', 'project-beta']);
+    }, skip: !sqliteAvailable);
   });
 
   group('trust group helpers (D-17)', () {

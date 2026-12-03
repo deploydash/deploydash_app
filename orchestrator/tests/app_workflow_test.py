@@ -1602,6 +1602,49 @@ class TestAppWorkflow(unittest.TestCase):
         self.assertNotIn("-lc ", run_commands[0])
 
     @patch("engine.create_runtime_session")
+    def test_app_workers_apply_with_no_workers_removes_every_worker_container(
+        self, mock_create_runtime_session
+    ):
+        mock_create_runtime_session.return_value = _FakeSession()
+
+        payload = json.dumps(
+            {
+                "action": "run_workflow",
+                "workflow_id": "app",
+                "operation_id": "workers_apply",
+                "connection": {
+                    "ip": "203.0.113.10",
+                    "port": 22,
+                    "username": "root",
+                    "password": "secret",
+                },
+                "params": {
+                    "dry_run": False,
+                    "settings": {
+                        "project_slug": "remix-blog",
+                        "repository_full_name": "acme/remix-blog",
+                        "primary_domain": None,
+                        "workers": [],
+                    },
+                },
+            }
+        )
+        result = json.loads(handle_request(payload))
+
+        self.assertEqual(result["status"], "success")
+        host_commands = mock_create_runtime_session.return_value.host.commands
+        cleanup_commands = [
+            command
+            for command in host_commands
+            if "docker rm -f" in command and "deploydash_worker_remix-blog_" in command
+        ]
+        self.assertEqual(len(cleanup_commands), 1)
+        self.assertEqual(
+            [command for command in host_commands if "docker run -d " in command],
+            [],
+        )
+
+    @patch("engine.create_runtime_session")
     def test_app_workers_apply_requires_existing_image(self, mock_create_runtime_session):
         mock_create_runtime_session.return_value = _FakeImageMissingSession()
 

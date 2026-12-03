@@ -1024,6 +1024,24 @@ class _WorkersTabContentState extends ConsumerState<_WorkersTabContent>
     await _persistWorkers(project.id);
   }
 
+  /// The Apply control, shared by the populated toolbar and the empty state:
+  /// deleting the last worker is still an unapplied runtime change, and the
+  /// server-side containers stay until it is applied (#75).
+  OutlinedButton _applyRuntimeButton({
+    required Project project,
+    required Server server,
+    required bool hasAppRuntime,
+  }) {
+    return OutlinedButton.icon(
+      key: const Key('workers-apply-runtime-button'),
+      onPressed: _isApplying || _isSaving || !hasAppRuntime
+          ? null
+          : () => _applyWorkersRuntime(project: project, server: server),
+      icon: const Icon(Icons.rocket_launch_outlined),
+      label: Text(workersRuntimeApplyLabel(_isApplying)),
+    );
+  }
+
   Future<void> _deleteWorker(Project project, WorkerDraft worker) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -1164,16 +1182,10 @@ class _WorkersTabContentState extends ConsumerState<_WorkersTabContent>
                       label: const Text('Add worker'),
                     ),
                     if (_hasUnappliedChanges || _isApplying)
-                      OutlinedButton.icon(
-                        key: const Key('workers-apply-runtime-button'),
-                        onPressed: _isApplying || _isSaving || !hasAppRuntime
-                            ? null
-                            : () => _applyWorkersRuntime(
-                                project: selectedProject,
-                                server: selectedServer,
-                              ),
-                        icon: const Icon(Icons.rocket_launch_outlined),
-                        label: Text(workersRuntimeApplyLabel(_isApplying)),
+                      _applyRuntimeButton(
+                        project: selectedProject,
+                        server: selectedServer,
+                        hasAppRuntime: hasAppRuntime,
                       ),
                     IconButton(
                       key: const Key('workers-refresh-status-button'),
@@ -1194,19 +1206,30 @@ class _WorkersTabContentState extends ConsumerState<_WorkersTabContent>
               if (_workers.isEmpty)
                 Align(
                   alignment: Alignment.centerRight,
-                  child: IconButton(
-                    key: const Key('workers-refresh-status-button'),
-                    tooltip: 'Refresh worker status',
-                    onPressed: _isApplying || _isSaving
-                        ? null
-                        : () => _refreshWorkerStatus(
-                            project: selectedProject,
-                            server: selectedServer,
-                          ),
-                    icon: const Icon(
-                      Icons.refresh,
-                      semanticLabel: 'Refresh worker status',
-                    ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_hasUnappliedChanges || _isApplying)
+                        _applyRuntimeButton(
+                          project: selectedProject,
+                          server: selectedServer,
+                          hasAppRuntime: hasAppRuntime,
+                        ),
+                      IconButton(
+                        key: const Key('workers-refresh-status-button'),
+                        tooltip: 'Refresh worker status',
+                        onPressed: _isApplying || _isSaving
+                            ? null
+                            : () => _refreshWorkerStatus(
+                                project: selectedProject,
+                                server: selectedServer,
+                              ),
+                        icon: const Icon(
+                          Icons.refresh,
+                          semanticLabel: 'Refresh worker status',
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               if (error != null) ...[

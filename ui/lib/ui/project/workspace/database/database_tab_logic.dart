@@ -93,7 +93,7 @@ extension _DatabaseTabLogic on _DatabaseTabViewState {
       'branch': project.deployBranch.trim().isNotEmpty
           ? project.deployBranch.trim()
           : 'main',
-      'primary_domain': project.primaryDomain.trim() == 'Not configured'
+      'primary_domain': Project.isUnsetPrimaryDomain(project.primaryDomain)
           ? null
           : project.primaryDomain.trim(),
       'app_port': project.appPort,

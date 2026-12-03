@@ -145,6 +145,11 @@ anchor_targets = {
     ),
     "lib/ui/project/workspace/database/database_project_sharing_card.dart": (
         "refresh_linked_projects",
+        "sharing_card_link_button",
+        "sharing_card_remove_button",
+    ),
+    "lib/ui/project/workspace/database/database_link_project_dialog.dart": (
+        "link_project_dialog",
     ),
     "lib/ui/project/workspace/database/database_sqlite_card.dart": (
         "sqlite_card",

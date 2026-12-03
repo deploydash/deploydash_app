@@ -23,6 +23,12 @@ Widget buildDeployDashRootApp() {
   );
 }
 
+/// Smallest window the desktop shell supports, in logical pixels.
+///
+/// Declared once: `main` passes it pre-show and re-applies it on the live
+/// window.
+const Size minimumWindowSize = Size(800, 600);
+
 Future<void> _publishDeployDashDataDir() =>
     publishDesktopRuntimeDataDirectory();
 
@@ -100,7 +106,7 @@ Future<void> main() async {
 
   const windowOptions = WindowOptions(
     size: Size(1200, 800),
-    minimumSize: Size(800, 600),
+    minimumSize: minimumWindowSize,
     center: true,
     backgroundColor: Colors.transparent,
     skipTaskbar: false,
@@ -110,6 +116,9 @@ Future<void> main() async {
   unawaited(
     windowManager.waitUntilReadyToShow(windowOptions, () async {
       await windowManager.show();
+      // The pre-show minimum above does not survive to the mapped window on
+      // some X11 window managers, so land it on the live window too (#116).
+      await windowManager.setMinimumSize(minimumWindowSize);
       await windowManager.focus();
     }),
   );

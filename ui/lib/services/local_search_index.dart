@@ -212,7 +212,7 @@ String _serverSubtitle(Server server) {
 
 String _projectSubtitle(Project project) {
   final domain = project.primaryDomain.trim();
-  if (domain.isEmpty || domain.toLowerCase() == 'not configured') {
+  if (Project.isUnsetPrimaryDomain(domain)) {
     return project.type;
   }
   return '${project.type} - $domain';

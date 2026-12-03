@@ -374,40 +374,53 @@ class _ShellNavigationSearchShortcutScopeState
   final FocusNode _searchFocusNode = FocusNode(debugLabel: 'shell-search');
 
   @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_handleKeyEvent);
+  }
+
+  @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _searchFocusNode.dispose();
     super.dispose();
   }
+
+  /// App-wide Ctrl/Cmd+K, independent of the focus chain.
+  ///
+  /// A [Shortcuts] widget only sees keys routed through a focused
+  /// descendant, so the shortcut died whenever navigation left nothing
+  /// focused (#103). The hardware handler sees every key event instead.
+  /// It stays out while a modal route sits above the shell, so typing in a
+  /// dialog can never steal focus out from under it.
+  // coverage-gate: rail_search_shortcut
+  bool _handleKeyEvent(KeyEvent event) {
+    if (event is! KeyDownEvent) {
+      return false;
+    }
+    if (event.logicalKey != LogicalKeyboardKey.keyK) {
+      return false;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (!keyboard.isControlPressed && !keyboard.isMetaPressed) {
+      return false;
+    }
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) {
+      return false;
+    }
+    _searchFocusNode.requestFocus();
+    return true;
+  }
+  // end coverage-gate
 
   @override
   Widget build(BuildContext context) {
     return _ShellNavigationSearchFocus(
       focusNode: _searchFocusNode,
-      child: Shortcuts(
-        shortcuts: const <ShortcutActivator, Intent>{
-          SingleActivator(LogicalKeyboardKey.keyK, control: true):
-              _FocusSearchIntent(),
-          SingleActivator(LogicalKeyboardKey.keyK, meta: true):
-              _FocusSearchIntent(),
-        },
-        child: Actions(
-          actions: <Type, Action<Intent>>{
-            _FocusSearchIntent: CallbackAction<_FocusSearchIntent>(
-              onInvoke: (_) {
-                _searchFocusNode.requestFocus();
-                return null;
-              },
-            ),
-          },
-          child: widget.child,
-        ),
-      ),
+      child: widget.child,
     );
   }
-}
-
-class _FocusSearchIntent extends Intent {
-  const _FocusSearchIntent();
 }
 
 class _ShellNavigationSearchFocus extends InheritedWidget {

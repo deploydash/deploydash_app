@@ -575,7 +575,7 @@ class ProjectRepository {
       name: row.name,
       type: row.type,
       gitUrl: row.gitUrl,
-      primaryDomain: row.primaryDomain,
+      primaryDomain: _canonicalStoredPrimaryDomain(row.primaryDomain),
       domainRoutingMode: _normalizedDomainRoutingMode(row.domainRoutingMode),
       repositoryFullName: row.repositoryFullName,
       appSubdirectory: row.appSubdirectory,
@@ -638,11 +638,29 @@ class ProjectRepository {
     return normalized == 'dns' ? 'dns' : 'http';
   }
 
+  /// Heals rows written before the unset marker kept its canonical case.
+  static String _canonicalStoredPrimaryDomain(String value) {
+    if (value.trim().isNotEmpty && Project.isUnsetPrimaryDomain(value)) {
+      return Project.unsetPrimaryDomain;
+    }
+    return value;
+  }
+
   static ({String primaryDomain, String domainRoutingMode})
   _normalizedDomainConfig({
     required String primaryDomain,
     required String domainRoutingMode,
   }) {
+    // The unset marker keeps its canonical case in storage: lowercasing it
+    // used to strand restored projects with a placeholder no writer
+    // recognized (#102). A cleared (blank) domain stays blank.
+    if (primaryDomain.trim().isNotEmpty &&
+        Project.isUnsetPrimaryDomain(primaryDomain)) {
+      return (
+        primaryDomain: Project.unsetPrimaryDomain,
+        domainRoutingMode: _normalizedDomainRoutingMode(domainRoutingMode),
+      );
+    }
     final normalizedDomain = primaryDomain.trim().toLowerCase();
     final normalizedMode = _normalizedDomainRoutingMode(domainRoutingMode);
     if (normalizedMode == 'single_host') {

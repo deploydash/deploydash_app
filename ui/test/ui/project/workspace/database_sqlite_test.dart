@@ -18,6 +18,57 @@ void main() {
   final sqliteAvailable = ensureSqliteRuntimeAvailable();
 
   group('project workspace SQLite storage', () {
+    testWidgets(
+      'SQLite create flow sends no domain for a restored unset placeholder',
+      (WidgetTester tester) async {
+        // Profiles saved before the canonicalization fix restore the
+        // placeholder lowercased; the engine must still see a null domain.
+        final domainlessProject = selectedProject.copyWith(
+          primaryDomain: 'not configured',
+        );
+        final sshService = DatabaseSqliteWorkflowSshService(
+          projectListResponse: const <String, dynamic>{
+            'status': 'success',
+            'service_status': <String, dynamic>{
+              'configured': true,
+              'running': true,
+            },
+            'databases': <String>[],
+            'users': <Map<String, dynamic>>[],
+          },
+        );
+        await pumpProjectWorkspace(
+          tester,
+          overrides: [
+            selectedProjectProvider.overrideWithValue(domainlessProject),
+            selectedServerProvider.overrideWithValue(serverWithDatabaseEnabled),
+            sshServiceProvider.overrideWithValue(sshService),
+          ],
+        );
+
+        await tester.tap(find.widgetWithText(Tab, 'Database'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('database-type-sqlite-tab')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('database-sqlite-create-button')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('database-sqlite-name-field')),
+          'qaprimary',
+        );
+        await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+        await tester.pumpAndSettle();
+
+        expect(sshService.sqliteEnsureCalls, 1);
+        expect(sshService.lastSqliteSettings, isNotNull);
+        expect(sshService.lastSqliteSettings!['primary_domain'], isNull);
+        expect(find.text('Ready'), findsOneWidget);
+      },
+    );
+
     testWidgets('SQLite create flow ensures volume and shows metadata', (
       WidgetTester tester,
     ) async {
