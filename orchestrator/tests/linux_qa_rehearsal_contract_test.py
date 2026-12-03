@@ -7,7 +7,9 @@ from pathlib import Path
 class LinuxQaRehearsalContractTest(unittest.TestCase):
     def test_candidate_job_is_branch_only_read_only_and_artifact_only(self):
         root = Path(__file__).resolve().parents[2]
-        workflow = (root / ".github/workflows/qa-linux-host-preflight.yml").read_text()
+        workflow = (root / ".github/workflows/qa-linux-host-preflight.yml").read_text(
+            encoding="utf-8"
+        )
         candidate = workflow.split("\n  candidate:\n", 1)[1].split("\n  installed:", 1)[0]
         self.assertIn("  contents: read\n", workflow)
         self.assertNotIn("contents: write", workflow)
@@ -36,7 +38,9 @@ class LinuxQaRehearsalContractTest(unittest.TestCase):
 
     def test_host_probe_remains_default_and_build_is_opt_in(self):
         root = Path(__file__).resolve().parents[2]
-        workflow = (root / ".github/workflows/qa-linux-host-preflight.yml").read_text()
+        workflow = (root / ".github/workflows/qa-linux-host-preflight.yml").read_text(
+            encoding="utf-8"
+        )
         self.assertIn("build_candidate:\n", workflow)
         self.assertIn(
             "default: false", workflow.split("build_candidate:\n", 1)[1].split("build_name:", 1)[0]
@@ -47,7 +51,9 @@ class LinuxQaRehearsalContractTest(unittest.TestCase):
 
     def test_installed_rehearsal_verifies_candidate_before_running_one_case(self):
         root = Path(__file__).resolve().parents[2]
-        workflow = (root / ".github/workflows/qa-linux-host-preflight.yml").read_text()
+        workflow = (root / ".github/workflows/qa-linux-host-preflight.yml").read_text(
+            encoding="utf-8"
+        )
         installed = workflow.split("\n  installed:\n", 1)[1]
         self.assertIn("if: ${{ inputs.installed_rehearsal && !inputs.build_candidate }}", installed)
         self.assertIn("actions: read", installed)

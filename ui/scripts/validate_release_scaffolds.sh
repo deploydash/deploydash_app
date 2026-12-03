@@ -557,7 +557,7 @@ grep -q './.github/actions/setup-flutter' "${GIT_ROOT}/.github/workflows/ci.yml"
 test -f "${GIT_ROOT}/.github/actions/ci-dart-defines/action.yml"
 grep -q './.github/actions/ci-dart-defines' "${GIT_ROOT}/.github/workflows/desktop-direct-builds.yml"
 grep -q './.github/actions/ci-dart-defines' "${GIT_ROOT}/.github/workflows/desktop-snap-build.yml"
-grep -q './.github/actions/ci-dart-defines' "${GIT_ROOT}/.github/workflows/qa-linux-host-preflight.yml"
+grep -q '^[[:space:]]*uses: ./.github/actions/ci-dart-defines' "${GIT_ROOT}/.github/workflows/qa-linux-host-preflight.yml"
 # The CI defines payload has exactly one owner: every producing job routes
 # through the shared action, no workflow inlines the payload, and no
 # workflow spells its own (relative) defines path. Five call sites: three
