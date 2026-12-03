@@ -12,6 +12,32 @@ import '_support/project_workspace_harness.dart';
 /// Fixtures and pump helpers live in
 /// `_support/project_workspace_harness.dart`.
 ///
+/// Holds the link write open so the tree can unmount mid-link.
+class _GatedTrustRepository extends ProjectNetworkTrustRepository {
+  _GatedTrustRepository(super.database, this.gate);
+
+  final Completer<void> gate;
+
+  /// Park the link write at the gate once armed.
+  bool gateWrites = false;
+
+  @override
+  Future<ProjectNetworkGroupRecord> linkProjects({
+    required String serverId,
+    required Iterable<String> projectIds,
+    String? displayName,
+  }) async {
+    if (gateWrites) {
+      await gate.future;
+    }
+    return super.linkProjects(
+      serverId: serverId,
+      projectIds: projectIds,
+      displayName: displayName,
+    );
+  }
+}
+
 /// Seeds the project list so settings tests control the known-slug set.
 class _SeededProjectListNotifier extends ProjectListNotifier {
   _SeededProjectListNotifier(this.projects);
@@ -1523,6 +1549,94 @@ void main() {
         tester.widget<Text>(find.byKey(const Key('database-error-text'))).data,
         'Could not remove link: Bad state: remove write failed',
       );
+    });
+
+    testWidgets('Link flow unmounting mid-flight throws nothing', (
+      WidgetTester tester,
+    ) async {
+      // Every post-await continuation is guarded by isCurrentWorkspaceIds,
+      // which bails when unmounted — so tearing the tree down mid-link must
+      // complete silently (PR #125 review).
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(() async => database.close());
+      final server = serverWithDatabaseEnabled;
+      final ownerProject = projectFixture(
+        id: 'project-owner-link-unmount',
+        name: 'Owner project',
+        serverId: server.id,
+        primaryDomain: 'owner-unmount.example.com',
+      );
+      final peerProject = projectFixture(
+        id: 'project-peer-link-unmount',
+        name: 'Peer project',
+        serverId: server.id,
+        primaryDomain: 'peer-unmount.example.com',
+      );
+      final projectRepository = ProjectRepository(database);
+      await projectRepository.createProject(
+        projectRecord(ownerProject, serverId: server.id, isActive: true),
+      );
+      await projectRepository.createProject(
+        projectRecord(peerProject, serverId: server.id),
+      );
+      final trustGate = Completer<void>();
+      final trustRepository = _GatedTrustRepository(database, trustGate);
+
+      await pumpProjectWorkspace(
+        tester,
+        database: database,
+        overrides: [
+          projectListProvider.overrideWith(
+            () => StaticProjectListNotifier([ownerProject, peerProject]),
+          ),
+          selectedProjectProvider.overrideWithValue(ownerProject),
+          selectedServerProvider.overrideWithValue(server),
+          sshServiceProvider.overrideWithValue(
+            SharingDatabaseWorkflowSshService(
+              postgresProjectListBySlug: const {
+                'owner-project': {
+                  'status': 'success',
+                  'service_status': {'configured': true, 'running': true},
+                  'databases': ['owner_db'],
+                  'users': <dynamic>[],
+                },
+              },
+            ),
+          ),
+          projectNetworkTrustRepositoryProvider.overrideWithValue(
+            trustRepository,
+          ),
+        ],
+      );
+
+      await tester.tap(find.widgetWithText(Tab, 'Database'));
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const Key('database-tab-scroll')),
+        const Offset(0, -1200),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const Key('database-sharing-link-project-button')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('database-link-project-peer-dropdown')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Peer project').last);
+      await tester.pumpAndSettle();
+      // Arm the gate so the confirm's link write parks: unmount while it
+      // pends, then release and settle. Every continuation must bail
+      // silently on the unmounted tree.
+      trustRepository.gateWrites = true;
+      await tester.tap(
+        find.byKey(const Key('database-link-project-confirm-button')),
+      );
+      await tester.pumpWidget(Container());
+      trustGate.complete();
+      await tester.pumpAndSettle();
     });
 
     testWidgets('Database tab surfaces linked project loading failures', (
