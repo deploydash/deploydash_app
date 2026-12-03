@@ -272,6 +272,28 @@ void main() {
     expect(find.byType(Card), findsNothing);
   });
 
+  testWidgets('Section header keeps its own semantics node', (
+    WidgetTester tester,
+  ) async {
+    // The macOS slim gate polls the AX tree for the section subtitle
+    // ('1 server saved on this computer.'). Loose header text merges with
+    // the section body into one unaddressable node, so the header owns a
+    // boundary: title plus subtitle together, body text never merged in.
+    await tester.pumpWidget(
+      _wrap(
+        AppWorkspaceSection(
+          title: 'Servers',
+          subtitle: '1 server saved on this computer.',
+          child: const Text('Some body content'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final header = tester.getSemantics(find.text('Servers'));
+    expect(header.label, 'Servers\n1 server saved on this computer.');
+  });
+
   testWidgets('Context navigation supports vertical and compact selection', (
     WidgetTester tester,
   ) async {
