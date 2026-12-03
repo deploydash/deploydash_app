@@ -217,9 +217,35 @@ def _web_app_scheduler_script_text(project_slug, command_text):
     )
 
 
+def _worker_scheduler_script_text(project_slug, worker_id, command_text):
+    quoted_project_slug = shlex.quote(project_slug)
+    quoted_worker_id = shlex.quote(worker_id)
+    quoted_command = shlex.quote(command_text)
+    return (
+        "#!/bin/sh\n"
+        "set -eu\n"
+        f"PROJECT_SLUG={quoted_project_slug}\n"
+        f"WORKER_ID={quoted_worker_id}\n"
+        'WORKER_CONTAINER="$(/usr/bin/docker ps '
+        f'--filter "label={server_identifiers.MANAGED_LABEL_PAIR}" '
+        f'--filter "label={server_identifiers.LABEL_PROJECT}=${{PROJECT_SLUG}}" '
+        f'--filter "label={server_identifiers.LABEL_ROLE}={server_identifiers.ROLE_WORKER}" '
+        f'--filter "label={server_identifiers.LABEL_WORKER_ID}=${{WORKER_ID}}" '
+        "--format '{{.Names}}' | head -n1)\"\n"
+        'if [ -z "${WORKER_CONTAINER}" ]; then\n'
+        "  echo 'Deploy Dash could not find the running worker container for this scheduled job.' >&2\n"
+        "  exit 1\n"
+        "fi\n"
+        # Non-login shell: see _scheduler_script_text.
+        f'exec /usr/bin/docker exec "${{WORKER_CONTAINER}}" /bin/sh -c {quoted_command}\n'
+    )
+
+
 def _scheduler_target_script_text(project_slug, target_type, target_ref, command_text):
     if target_type == "web_app":
         return _web_app_scheduler_script_text(project_slug, command_text)
+    if target_type == "worker":
+        return _worker_scheduler_script_text(project_slug, target_ref, command_text)
     return _scheduler_script_text(
         _task_container_name(project_slug, target_type, target_ref),
         command_text,

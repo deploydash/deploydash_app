@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ui/providers/scheduler_task_provider.dart';
 
 import '_support/project_workspace_harness.dart';
 
@@ -148,6 +149,86 @@ void main() {
       expect(afterRunTasks.single.lastKnownMessage, 'success');
       expect(afterRunTasks.single.lastRunAt, isNotNull);
     });
+
+    testWidgets(
+      'Scheduler run now leaving mid-run keeps the success without a false failure',
+      (WidgetTester tester) async {
+        final database = AppDatabase.forTesting(NativeDatabase.memory());
+        addTearDown(() async {
+          await database.close();
+        });
+        await SchedulerTaskRepository(database).upsertTask(
+          SchedulerTaskRecord(
+            id: 'queue-health-check',
+            projectId: selectedProjectWithLiveRuntime.id,
+            name: 'Queue health check',
+            targetType: 'web_app',
+            command: 'php -v',
+            scheduleType: 'every_minutes',
+            intervalValue: 5,
+          ),
+        );
+
+        final terminalLines = <String>[];
+        final enteredAppendRun = Completer<void>();
+        final releaseAppendRun = Completer<void>();
+        final sshService = SchedulerWorkflowSshService();
+        await pumpProjectWorkspace(
+          tester,
+          database: database,
+          child: ProjectWorkspace(
+            initialTabIndex: 6,
+            onTerminalLine: (line, {source = '', taskType, detail = false}) {
+              terminalLines.add(line);
+            },
+          ),
+          overrides: [
+            selectedProjectProvider.overrideWithValue(
+              selectedProjectWithLiveRuntime,
+            ),
+            selectedServerProvider.overrideWithValue(
+              serverWithRuntimeCredentials,
+            ),
+            sshServiceProvider.overrideWithValue(sshService),
+            projectSchedulerProvider.overrideWith(
+              () => _GatedAppendSchedulerNotifier(
+                enteredGate: enteredAppendRun,
+                releaseGate: releaseAppendRun,
+              ),
+            ),
+          ],
+        );
+
+        await tester.tap(
+          find.byKey(const Key('scheduler-run-now-queue-health-check')),
+        );
+        await tester.pumpAndSettle();
+        await enteredAppendRun.future.timeout(const Duration(seconds: 10));
+
+        // Leave Scheduler while the completed run is being recorded, the
+        // way the replay left for Database after the server emitted output.
+        await openProjectWorkspaceDestination(tester, 'database');
+        releaseAppendRun.complete();
+        await tester.pumpAndSettle();
+
+        expect(
+          terminalLines.where((line) => line.contains('did not start')),
+          isEmpty,
+          reason:
+              'a completed remote run must not be rewritten as a failure '
+              'when the tab is gone',
+        );
+        final runs = await SchedulerTaskRepository(
+          database,
+        ).listRunsForProject(selectedProject.id);
+        expect(
+          runs.where((run) => run.status == 'completed'),
+          hasLength(1),
+          reason: 'the completed run stays in run history',
+        );
+      },
+      skip: !sqliteAvailable,
+    );
 
     testWidgets(
       'Scheduler editor keeps footer actions visible while scrolling',
@@ -337,4 +418,23 @@ void main() {
       expect(await appRepository.listFailedJournal(), isEmpty);
     });
   }, skip: !sqliteAvailable);
+}
+
+class _GatedAppendSchedulerNotifier extends ProjectSchedulerNotifier {
+  _GatedAppendSchedulerNotifier({
+    required this.enteredGate,
+    required this.releaseGate,
+  });
+
+  final Completer<void> enteredGate;
+  final Completer<void> releaseGate;
+
+  @override
+  Future<void> appendRun(ProjectScheduledTaskRun run) async {
+    if (!enteredGate.isCompleted) {
+      enteredGate.complete();
+    }
+    await releaseGate.future;
+    await super.appendRun(run);
+  }
 }

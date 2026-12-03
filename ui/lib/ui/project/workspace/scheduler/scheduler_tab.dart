@@ -871,6 +871,9 @@ class _SchedulerSummaryState extends ConsumerState<_SchedulerSummary>
       id: task.id,
     );
     final connection = await _buildConnectionPayload(server);
+    if (!isCurrentWorkspaceSelection(project, server, operationEpoch)) {
+      return;
+    }
     if (connection == null) {
       setState(() {
         _error = serverCredentialsReconnectMessage();
@@ -948,11 +951,17 @@ class _SchedulerSummaryState extends ConsumerState<_SchedulerSummary>
           'Scheduled job "${task.name}" did not start: $message',
         );
         await journaled.markCommitted(ref);
+        if (!isCurrentWorkspaceSelection(project, server, operationEpoch)) {
+          return;
+        }
         await _showSchedulerActionErrorDialog(
           title: 'Scheduled job did not start',
           message: message,
         );
         // One report per invocation: this branch returns.
+        if (!isCurrentWorkspaceSelection(project, server, operationEpoch)) {
+          return;
+        }
         ref
             .read(appAnalyticsServiceProvider)
             .trackSchedulerEvent(
@@ -977,6 +986,9 @@ class _SchedulerSummaryState extends ConsumerState<_SchedulerSummary>
               triggeredAt: now,
             ),
           );
+      if (!isCurrentWorkspaceSelection(project, server, operationEpoch)) {
+        return;
+      }
       await ref
           .read(projectSchedulerProvider.notifier)
           .updateTaskRuntimeStatus(
@@ -1004,7 +1016,13 @@ class _SchedulerSummaryState extends ConsumerState<_SchedulerSummary>
         quiet: true,
         expectedEpoch: operationEpoch,
       );
+      if (!isCurrentWorkspaceSelection(project, server, operationEpoch)) {
+        return;
+      }
       await journaled.markCommitted(ref);
+      if (!isCurrentWorkspaceSelection(project, server, operationEpoch)) {
+        return;
+      }
       ref
           .read(appAnalyticsServiceProvider)
           .trackSchedulerEvent(
@@ -1012,12 +1030,12 @@ class _SchedulerSummaryState extends ConsumerState<_SchedulerSummary>
             outcome: DataOperationOutcome.success,
           );
     } catch (error) {
-      _appendSchedulerTerminalLine(
-        'Scheduled job "${task.name}" did not start: $error',
-      );
       if (!isCurrentWorkspaceSelection(project, server, operationEpoch)) {
         return;
       }
+      _appendSchedulerTerminalLine(
+        'Scheduled job "${task.name}" did not start: $error',
+      );
       setState(() {
         _error = 'Couldn’t run this scheduled job.\n$error';
       });

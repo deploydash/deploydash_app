@@ -115,6 +115,31 @@ class TestSchedulerHelpers(unittest.TestCase):
             text,
         )
 
+    def test_worker_scheduler_script_resolves_running_worker_container(self):
+        text = engine_scheduler_ops._worker_scheduler_script_text(
+            "test-app",
+            "queue",
+            "php -v",
+        )
+
+        self.assertIn("label=deploydash.project=${PROJECT_SLUG}", text)
+        self.assertIn("label=deploydash.role=worker", text)
+        self.assertIn("label=deploydash.worker_id=${WORKER_ID}", text)
+        # The runtime names worker containers with the release id, so the
+        # script must resolve the running container instead of guessing the
+        # unversioned name.
+        self.assertNotIn("deploydash_worker_test-app_queue", text)
+        self.assertIn(
+            "Deploy Dash could not find the running worker container",
+            text,
+        )
+        self.assertIn('docker exec "${WORKER_CONTAINER}" /bin/sh -c', text)
+        self.assertIn(shlex.quote("php -v"), text)
+        self.assertNotIn(
+            "docker exec deploydash_worker_test-app_queue /bin/sh -c",
+            text,
+        )
+
     def test_scheduler_scripts_use_non_login_shell(self):
         # A login shell (`-l`) sources Debian's /etc/profile, which
         # overwrites PATH and drops the image's baked entries (Railpack's
@@ -128,6 +153,11 @@ class TestSchedulerHelpers(unittest.TestCase):
             ),
             engine_scheduler_ops._web_app_scheduler_script_text(
                 "test-app",
+                "npm run cleanup",
+            ),
+            engine_scheduler_ops._worker_scheduler_script_text(
+                "test-app",
+                "queue",
                 "npm run cleanup",
             ),
         )

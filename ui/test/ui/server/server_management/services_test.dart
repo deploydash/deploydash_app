@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/data/local/project_managed_database_repository.dart';
 import 'package:ui/data/local/project_repository.dart';
+import 'package:ui/data/local/scheduler_task_repository.dart';
 import 'package:ui/providers/backup_provider.dart';
+import 'package:ui/providers/scheduler_task_provider.dart';
 import 'package:ui/services/app_analytics_service.dart';
 import 'package:ui/ui/system/app_forms.dart';
 
@@ -49,6 +51,37 @@ class _FailingServiceSshService extends HistoryAwareSshService {
           'configured': true,
         },
       };
+    }
+    return super.runWorkflowLegacy(
+      workflowId: workflowId,
+      operationId: operationId,
+      connection: connection,
+      params: params,
+      onEvent: onEvent,
+      onTaskStarted: onTaskStarted,
+      serializePerHost: serializePerHost,
+    );
+  }
+}
+
+/// Holds service_delete open so the server selection can move mid-flight.
+class _GatedDeleteSshService extends _FailingServiceSshService {
+  _GatedDeleteSshService({required this.deleteGate});
+
+  final Completer<void> deleteGate;
+
+  @override
+  Future<Map<String, dynamic>> runWorkflowLegacy({
+    required String workflowId,
+    required String operationId,
+    Map<String, dynamic>? connection,
+    Map<String, dynamic>? params,
+    void Function(Map<String, dynamic> event)? onEvent,
+    void Function(int taskId)? onTaskStarted,
+    bool serializePerHost = true,
+  }) async {
+    if (workflowId == 'postgres' && operationId == 'service_delete') {
+      await deleteGate.future;
     }
     return super.runWorkflowLegacy(
       workflowId: workflowId,
@@ -1426,6 +1459,52 @@ void main() {
         status: 'success',
       ),
     );
+    await ProjectRepository(database).createProject(
+      const Project(
+        id: 'project-shop',
+        serverId: 'server-prod-04',
+        name: 'Shop',
+        type: 'app',
+        gitUrl: 'git@github.com:acme/shop.git',
+        primaryDomain: 'shop.example.com',
+      ),
+    );
+    final schedulerRepository = SchedulerTaskRepository(database);
+    for (final task in const <SchedulerTaskRecord>[
+      SchedulerTaskRecord(
+        id: 'backup-pg-daily-main',
+        projectId: 'project-shop',
+        name: 'Backup: Daily main',
+        targetType: 'host',
+        command: 'Managed PostgreSQL backup policy',
+        scheduleType: 'daily_at',
+        sourceType: 'service',
+        managedByService: true,
+        dailyTime: '02:00',
+      ),
+      SchedulerTaskRecord(
+        id: 'backup-pg-daily-other',
+        projectId: 'project-shop',
+        name: 'Backup: Daily other',
+        targetType: 'host',
+        command: 'Managed PostgreSQL backup policy',
+        scheduleType: 'daily_at',
+        sourceType: 'service',
+        managedByService: true,
+        dailyTime: '02:00',
+      ),
+      SchedulerTaskRecord(
+        id: 'my-custom-job',
+        projectId: 'project-shop',
+        name: 'Custom job',
+        targetType: 'web_app',
+        command: 'php -v',
+        scheduleType: 'every_minutes',
+        intervalValue: 5,
+      ),
+    ]) {
+      await schedulerRepository.upsertTask(task);
+    }
     await backupRepository.deletePoliciesForServer(' ');
     final sshService = _FailingServiceSshService();
     addTearDown(sshService.dispose);
@@ -1459,6 +1538,9 @@ void main() {
     await container
         .read(projectBackupProvider.notifier)
         .loadScope(projectId: 'project-shop', serverId: 'server-other');
+    await container
+        .read(projectSchedulerProvider.notifier)
+        .loadProject('project-shop');
     await container
         .read(projectBackupProvider.notifier)
         .deletePoliciesForServer(' ');
@@ -1530,7 +1612,190 @@ void main() {
           .policies,
       hasLength(1),
     );
+    expect(
+      (await schedulerRepository.listTasksForProject(
+        'project-shop',
+      )).map((task) => task.id),
+      unorderedEquals(['backup-pg-daily-other', 'my-custom-job']),
+      reason:
+          'only the deleted servers managed backup task leaves the schedule',
+    );
+    expect(
+      container
+          .read(projectSchedulerProvider)
+          .tasksForProject('project-shop')
+          .map((task) => task.id),
+      unorderedEquals(['backup-pg-daily-other', 'my-custom-job']),
+      reason: 'the visible built-in schedule row goes with its backup plan',
+    );
   });
+
+  testWidgets(
+    'Deleting PostgreSQL cleans the acted-on server after a mid-flight switch',
+    (WidgetTester tester) async {
+      // The engine captures its server before its awaits; the policy cleanup
+      // must target that same server, not whatever is selected when the
+      // delete finishes (PR #121 review).
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(database.close);
+      final backupRepository = BackupRepository(database);
+      await backupRepository.upsertPolicy(
+        const BackupPolicyRecord(
+          id: 'daily-main',
+          projectId: 'project-shop',
+          serverId: 'server-prod-04',
+          name: 'Daily main',
+          destinationId: 'local',
+          databaseName: 'dd_shop_app',
+          scheduleMode: 'daily_once',
+          time1Hhmm: '02:00',
+          managedTaskId: 'backup-pg-daily-main',
+        ),
+      );
+      await backupRepository.upsertPolicy(
+        const BackupPolicyRecord(
+          id: 'daily-firm',
+          projectId: 'project-firm',
+          serverId: 'server-other',
+          name: 'Daily firm',
+          destinationId: 'local',
+          databaseName: 'dd_firm_app',
+          scheduleMode: 'daily_once',
+          time1Hhmm: '02:00',
+          managedTaskId: 'backup-pg-daily-firm',
+        ),
+      );
+      await ProjectRepository(database).createProject(
+        const Project(
+          id: 'project-shop',
+          serverId: 'server-prod-04',
+          name: 'Shop',
+          type: 'app',
+          gitUrl: 'git@github.com:acme/shop.git',
+          primaryDomain: 'shop.example.com',
+        ),
+      );
+      await ProjectRepository(database).createProject(
+        const Project(
+          id: 'project-firm',
+          serverId: 'server-other',
+          name: 'Firm',
+          type: 'app',
+          gitUrl: 'git@github.com:acme/firm.git',
+          primaryDomain: 'firm.example.com',
+        ),
+      );
+      final schedulerRepository = SchedulerTaskRepository(database);
+      for (final task in const <SchedulerTaskRecord>[
+        SchedulerTaskRecord(
+          id: 'backup-pg-daily-main',
+          projectId: 'project-shop',
+          name: 'Backup: Daily main',
+          targetType: 'host',
+          command: 'Managed PostgreSQL backup policy',
+          scheduleType: 'daily_at',
+          sourceType: 'service',
+          managedByService: true,
+          dailyTime: '02:00',
+        ),
+        SchedulerTaskRecord(
+          id: 'backup-pg-daily-firm',
+          projectId: 'project-firm',
+          name: 'Backup: Daily firm',
+          targetType: 'host',
+          command: 'Managed PostgreSQL backup policy',
+          scheduleType: 'daily_at',
+          sourceType: 'service',
+          managedByService: true,
+          dailyTime: '02:00',
+        ),
+      ]) {
+        await schedulerRepository.upsertTask(task);
+      }
+      final deleteGate = Completer<void>();
+      final sshService = _GatedDeleteSshService(deleteGate: deleteGate);
+      addTearDown(sshService.dispose);
+      final firstServer = serverWithCredentialsAndDatabaseEnabled;
+      final secondServer = serverWithCredentialsAndDatabaseEnabled.copyWith(
+        id: 'server-other',
+        name: 'Other',
+      );
+
+      Future<void> pumpFor(Server server) {
+        return tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(database),
+              serverConnectionPayloadResolverProvider.overrideWithValue(
+                testServerConnectionPayload,
+              ),
+              sshServiceProvider.overrideWithValue(sshService),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: ServerManagementView(server: server, initialTabIndex: 1),
+              ),
+            ),
+          ),
+        );
+      }
+
+      await pumpFor(firstServer);
+      await tester.pumpAndSettle();
+
+      await _scrollToServiceKey(tester, 'service-delete-database');
+      final deleteButton = tester.widget<OutlinedButton>(
+        find.byKey(const Key('service-delete-database')),
+      );
+      deleteButton.onPressed?.call();
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.text('I understand this action permanently deletes all data.'),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('service-delete-confirm-input')),
+        'DELETE',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('service-delete-confirm-button')));
+      // Bounded pumps, not settle: the busy spinner never settles while the
+      // engine call parks at the gate. The pop finishes, the flow starts,
+      // and only then the selection moves mid-flight.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await pumpFor(secondServer);
+      deleteGate.complete();
+      await tester.pumpAndSettle();
+
+      expect(
+        await backupRepository.listPoliciesForScope(
+          projectId: 'project-shop',
+          serverId: 'server-prod-04',
+        ),
+        isEmpty,
+      );
+      expect(
+        await backupRepository.listPoliciesForScope(
+          projectId: 'project-firm',
+          serverId: 'server-other',
+        ),
+        hasLength(1),
+      );
+      expect(
+        (await schedulerRepository.listTasksForProject(
+          'project-shop',
+        )).map((task) => task.id),
+        isEmpty,
+      );
+      expect(
+        (await schedulerRepository.listTasksForProject(
+          'project-firm',
+        )).map((task) => task.id),
+        ['backup-pg-daily-firm'],
+      );
+    },
+  );
 
   testWidgets('Failed PostgreSQL deletion keeps local backup policies', (
     WidgetTester tester,
