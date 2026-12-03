@@ -9,10 +9,29 @@ import unittest
 from pathlib import Path
 
 from orchestrator.release_helpers import ReleaseContractError, flutter_build_args
+from tests.elf_fixture_support import write_minimal_elf64
 
 ROOT = Path(__file__).resolve().parents[2]
 CLIENT_ID = "DEPLOYDASH_GITHUB_CLIENT_ID"
 CLIENT_SECRET = "DEPLOYDASH_GITHUB_CLIENT_SECRET"
+
+
+class LinuxBundleSeedContractTest(unittest.TestCase):
+    def test_linux_cmake_hands_its_resolved_python_to_bundle_prep(self):
+        """Clean checkouts have no backend venv; Linux CMake must export the
+        uv-resolved interpreter to the bundle step, mirroring Windows."""
+        text = (ROOT / "ui/linux/CMakeLists.txt").read_text()
+        start = text.index("set(ENGINE_BACKEND_PREP_SCRIPT")
+        end = text.index('message(STATUS "Prepared orchestrator package', start)
+        block = text[start:end]
+        self.assertIn('"ORCHESTRATOR_VENV_PYTHON=${PYTHON_INTERPRETER_PATH}"', block)
+
+    def test_linux_cmake_resolves_a_relocatable_managed_python(self):
+        """A bare uv find can return the CI toolcache interpreter whose
+        absolute RUNPATH breaks the staged bundle; require a managed build."""
+        text = (ROOT / "ui/linux/CMakeLists.txt").read_text()
+        self.assertIn("uv python install 3.13", text)
+        self.assertIn("uv python find --managed-python 3.13", text)
 
 
 class GitHubOAuthBuildArgsTest(unittest.TestCase):
@@ -138,12 +157,15 @@ class DebianPackagingTest(unittest.TestCase):
             ("lib/libapp.so", 0o600),
             ("lib/libflutter_linux_gtk.so", 0o600),
             ("lib/libpython3.13.so.1.0", 0o600),
-            ("python/bin/python3.13", 0o700),
         ):
             path = self.bundle / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("Runtime fixture\n")
             path.chmod(mode)
+        interpreter = self.bundle / "python/bin/python3.13"
+        interpreter.parent.mkdir(parents=True, exist_ok=True)
+        write_minimal_elf64(interpreter, dynamic=False)
+        interpreter.chmod(0o700)
         (self.bundle / "lib/libpython3.13.so").symlink_to("libpython3.13.so.1.0")
         for path in [self.bundle, *self.bundle.rglob("*")]:
             if path.is_dir():

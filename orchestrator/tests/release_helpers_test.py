@@ -37,6 +37,7 @@ from orchestrator.release_helpers import (
     macos_dmg_name,
     macos_nested_signing_paths,
     parse_windows_store_version,
+    read_elf_runpaths,
     read_last_published_windows_store_version,
     read_pe_dll_characteristics,
     required_windows_signing_paths,
@@ -60,6 +61,7 @@ from orchestrator.release_helpers import (
     write_github_env,
     write_windows_store_build_manifest,
 )
+from tests.elf_fixture_support import write_minimal_elf64
 
 
 class TestReleaseHelpers(unittest.TestCase):
@@ -1616,7 +1618,7 @@ class TestReleaseHelpers(unittest.TestCase):
             ]:
                 (build_dir / "lib" / filename).write_text("", encoding="utf-8")
             (build_dir / "python" / "bin").mkdir(parents=True)
-            (build_dir / "python" / "bin" / "python3.13").write_text("", encoding="utf-8")
+            write_minimal_elf64(build_dir / "python" / "bin" / "python3.13", dynamic=False)
             validate_linux_release_bundle(build_dir)
 
     def test_validate_linux_release_bundle_detects_missing_dir(self):
@@ -1679,6 +1681,74 @@ class TestReleaseHelpers(unittest.TestCase):
                 "Required runtime artifact missing from Linux bundle",
             ):
                 validate_linux_release_bundle(build_dir)
+
+    def test_read_elf_runpaths_reports_rpath_and_runpath(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            binary = Path(temp_dir) / "python3.13"
+            write_minimal_elf64(binary, runpath="$ORIGIN/../lib")
+            self.assertEqual(read_elf_runpaths(binary), ["$ORIGIN/../lib"])
+            write_minimal_elf64(binary, rpath="/opt/hostedtoolcache/lib")
+            self.assertEqual(read_elf_runpaths(binary), ["/opt/hostedtoolcache/lib"])
+            write_minimal_elf64(binary, dynamic=False)
+            self.assertEqual(read_elf_runpaths(binary), [])
+
+    def test_read_elf_runpaths_rejects_non_elf_and_mismatched_shapes(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            binary = Path(temp_dir) / "python3.13"
+            binary.write_bytes(b"not an elf binary, far too short for a header!!")
+            with self.assertRaisesRegex(ReleaseContractError, "Cannot verify runpath"):
+                read_elf_runpaths(binary)
+            write_minimal_elf64(binary, runpath="$ORIGIN/../lib")
+            truncated = Path(temp_dir) / "truncated"
+            truncated.write_bytes(binary.read_bytes()[:90])
+            with self.assertRaisesRegex(ReleaseContractError, "Cannot verify runpath"):
+                read_elf_runpaths(truncated)
+            write_minimal_elf64(binary, runpath="$ORIGIN/../lib", elf_class=1)
+            with self.assertRaisesRegex(ReleaseContractError, "Cannot verify runpath"):
+                read_elf_runpaths(binary)
+            write_minimal_elf64(binary, runpath="$ORIGIN/../lib", byte_order=2)
+            with self.assertRaisesRegex(ReleaseContractError, "Cannot verify runpath"):
+                read_elf_runpaths(binary)
+            write_minimal_elf64(binary, runpath="$ORIGIN/../lib", omit=(5,))
+            with self.assertRaisesRegex(ReleaseContractError, "Cannot verify runpath"):
+                read_elf_runpaths(binary)
+            write_minimal_elf64(binary, runpath="$ORIGIN/../lib", corrupt={5: 0xBEEF0000})
+            with self.assertRaisesRegex(ReleaseContractError, "Cannot verify runpath"):
+                read_elf_runpaths(binary)
+            write_minimal_elf64(binary, runpath="$ORIGIN/../lib", corrupt={29: 999999})
+            with self.assertRaisesRegex(ReleaseContractError, "Cannot verify runpath"):
+                read_elf_runpaths(binary)
+            with self.assertRaisesRegex(ReleaseContractError, "Cannot verify runpath"):
+                read_elf_runpaths(Path(temp_dir) / "absent")
+
+    def test_read_elf_runpaths_reads_unterminated_dynamic_tables(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            binary = Path(temp_dir) / "python3.13"
+            write_minimal_elf64(binary, runpath="$ORIGIN/../lib", omit=(0,))
+            self.assertEqual(read_elf_runpaths(binary), ["$ORIGIN/../lib"])
+
+    def test_linux_bundle_rejects_host_pinned_spawn_interpreter(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            build_dir = Path(temp_dir)
+            (build_dir / "deploydash").write_text("", encoding="utf-8")
+            (build_dir / "data" / "flutter_assets").mkdir(parents=True)
+            (build_dir / "data" / "py" / "site-packages" / "orchestrator").mkdir(parents=True)
+            (build_dir / "data" / "icudtl.dat").write_text("", encoding="utf-8")
+            (build_dir / "lib").mkdir(parents=True)
+            for filename in [
+                "libbridge.so",
+                "libapp.so",
+                "libflutter_linux_gtk.so",
+                "libpython3.13.so.1.0",
+            ]:
+                (build_dir / "lib" / filename).write_text("", encoding="utf-8")
+            (build_dir / "python" / "bin").mkdir(parents=True)
+            interpreter = build_dir / "python" / "bin" / "python3.13"
+            write_minimal_elf64(interpreter, runpath="/opt/hostedtoolcache/Python/3.13.14/x64/lib")
+            with self.assertRaisesRegex(ReleaseContractError, "/opt/hostedtoolcache"):
+                validate_linux_release_bundle(build_dir)
+            write_minimal_elf64(interpreter, runpath="$ORIGIN/../lib")
+            validate_linux_release_bundle(build_dir)
 
     def test_macos_dmg_name_uses_version_and_arch(self):
         self.assertEqual(
