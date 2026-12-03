@@ -135,6 +135,7 @@ def build_plugin(
                 "release_id": _string_param(data, "release_id"),
             },
         ),
+        "reconcile": _app_operation("reconcile"),
         "disconnect": _app_operation("disconnect"),
         "resource_usage": _app_operation("resource_usage"),
         "runtime_logs": _app_operation(

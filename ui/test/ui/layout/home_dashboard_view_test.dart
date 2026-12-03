@@ -1,6 +1,7 @@
 import 'package:ui/data/local/server_repository.dart';
 import 'package:ui/data/local/project_deletion_recovery_repository.dart';
 import 'package:ui/providers/project_provider.dart';
+import 'package:ui/providers/recovery_reconciliation_provider.dart';
 import 'package:ui/ui/layout/home_dashboard_view.dart';
 import 'package:ui/ui/system/app_workspace.dart';
 import 'package:material_ui/material_ui.dart';
@@ -85,8 +86,10 @@ Widget _home({
   DeletedProjectNotice? deletedProjectNotice,
   List<ProjectDeletionRecoveryRecord> recoveries =
       const <ProjectDeletionRecoveryRecord>[],
+  List<PendingRestoreOrphan> orphans = const <PendingRestoreOrphan>[],
   Future<void> Function(ProjectDeletionRecoveryRecord)? onRetryProjectCleanup,
   Future<void> Function(ProjectDeletionRecoveryRecord)? onRemoveLocalRecord,
+  Future<void> Function(PendingRestoreOrphan)? onReviewRestoreOrphan,
   ValueChanged<String>? onSelectServer,
   ValueChanged<String>? onOpenProject,
   VoidCallback? onCreateProject,
@@ -106,10 +109,12 @@ Widget _home({
     serverCount: serverCount ?? servers.length,
     deletedProjectNotice: deletedProjectNotice,
     projectDeletionRecoveries: recoveries,
+    restoreOrphans: orphans,
     pendingSetupServerIds: pendingSetupServerIds,
     onDismissDeletedProjectNotice: onDismiss ?? () {},
     onRetryProjectCleanup: onRetryProjectCleanup,
     onRemovePendingProjectLocalRecord: onRemoveLocalRecord,
+    onReviewRestoreOrphan: onReviewRestoreOrphan,
     onSelectServer: onSelectServer,
     onRetryServerSetup: onRetryServerSetup,
     onOpenProject: onOpenProject ?? (_) {},
@@ -615,6 +620,42 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('Home dashboard reviews orphaned restore targets', (
+    WidgetTester tester,
+  ) async {
+    PendingRestoreOrphan? reviewed;
+    await tester.pumpWidget(
+      _wrap(
+        _home(
+          servers: const <Server>[_server],
+          selectedServer: _server,
+          orphans: const <PendingRestoreOrphan>[
+            PendingRestoreOrphan(
+              journalId: 'journal-1',
+              projectId: 'project-shop',
+              serverId: 'server-1',
+              projectName: 'Shop',
+              database: 'orders',
+              databaseName: 'dd_shop_orders',
+            ),
+          ],
+          onReviewRestoreOrphan: (orphan) async => reviewed = orphan,
+        ),
+      ),
+    );
+
+    expect(
+      find.text('Interrupted restore needs review for Shop'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('dd_shop_orders'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const Key('home-restore-orphan-review-dd_shop_orders')),
+    );
+    await tester.pumpAndSettle();
+    expect(reviewed?.databaseName, 'dd_shop_orders');
   });
 
   testWidgets('Home dashboard retries and explicitly forgets cleanup records', (

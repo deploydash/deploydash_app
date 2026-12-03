@@ -68,9 +68,11 @@ class _FakeHost:
         self._private_key = private_key
         self.cleanup_commands = []
         self.commands = []
+        self.command_timeouts = []
 
     def run_shell_command(self, command, _timeout=10, _sudo=False, **kwargs):
         self.commands.append(command)
+        self.command_timeouts.append(_timeout)
         if "__DEPLOYDASH_APP_EXEC_EXIT_CODE__=" in command:
             if "npm run fail:migrate" in command:
                 return (
@@ -93,10 +95,23 @@ class _FakeHost:
                 )
             if "npm run timeout:migrate" in command:
                 return (
-                    False,
+                    True,
                     _FakeOutput(
-                        [],
-                        stderr_lines=["Command timed out after 900 seconds."],
+                        [
+                            "Applying migrations",
+                            "__DEPLOYDASH_APP_EXEC_TIMEOUT__",
+                            "__DEPLOYDASH_APP_EXEC_EXIT_CODE__=124",
+                        ],
+                    ),
+                )
+            if "npm run exit-124:migrate" in command:
+                return (
+                    True,
+                    _FakeOutput(
+                        [
+                            "custom exit",
+                            "__DEPLOYDASH_APP_EXEC_EXIT_CODE__=124",
+                        ],
                     ),
                 )
             if "npm run db:migrate" in command:
@@ -1270,9 +1285,98 @@ class TestAppWorkflow(unittest.TestCase):
 
         self.assertEqual(result["status"], "error")
         self.assertEqual(result["code"], "ENGINE_RUNTIME_ERROR")
-        self.assertIn("Run one-off app command failed", result["msg"])
-        self.assertIn("timed out", result["details"].lower())
+        self.assertEqual(result["exit_code"], 124)
+        self.assertTrue(result["timed_out"])
+        self.assertIn("timed out after 900 seconds", result["msg"])
         self.assertEqual(result["timeout_seconds"], 900)
+        self.assertEqual(result["stdout_lines"], ["Applying migrations"])
+
+    @patch("engine.create_runtime_session")
+    def test_app_exec_exit_124_without_timeout_marker_is_a_plain_failure(
+        self, mock_create_runtime_session
+    ):
+        mock_create_runtime_session.return_value = _FakeSession()
+
+        payload = json.dumps(
+            {
+                "action": "run_workflow",
+                "workflow_id": "app",
+                "operation_id": "exec",
+                "connection": {
+                    "ip": "203.0.113.10",
+                    "port": 22,
+                    "username": "root",
+                    "password": "secret",
+                },
+                "params": {
+                    "dry_run": False,
+                    "command": "npm run exit-124:migrate",
+                    "timeout_seconds": 900,
+                    "settings": {
+                        "project_slug": "remix-blog",
+                        "repository_full_name": "acme/remix-blog",
+                        "primary_domain": None,
+                    },
+                },
+            }
+        )
+        result = json.loads(handle_request(payload))
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["exit_code"], 124)
+        self.assertNotIn("timed_out", result)
+        self.assertIn("exit code 124", result["msg"])
+
+    @patch("engine.create_runtime_session")
+    def test_app_exec_wrapper_enforces_the_deadline_server_side(self, mock_create_runtime_session):
+        session = _FakeSession()
+        mock_create_runtime_session.return_value = session
+
+        payload = json.dumps(
+            {
+                "action": "run_workflow",
+                "workflow_id": "app",
+                "operation_id": "exec",
+                "connection": {
+                    "ip": "203.0.113.10",
+                    "port": 22,
+                    "username": "root",
+                    "password": "secret",
+                },
+                "params": {
+                    "dry_run": False,
+                    "command": "npm run db:migrate",
+                    "timeout_seconds": 45,
+                    "settings": {
+                        "project_slug": "remix-blog",
+                        "repository_full_name": "acme/remix-blog",
+                        "primary_domain": None,
+                    },
+                },
+            }
+        )
+        result = json.loads(handle_request(payload))
+        self.assertEqual(result["status"], "success")
+
+        exec_command = next(
+            command
+            for command in session.host.commands
+            if "__DEPLOYDASH_APP_EXEC_EXIT_CODE__=" in command
+        )
+        # The deadline is enforced where the process runs: killing the
+        # SSH-side docker client leaves the container-side tree alive.
+        self.assertIn("timeout --signal=TERM", exec_command)
+        self.assertIn("--kill-after=", exec_command)
+        self.assertIn(" 45s docker exec ", exec_command)
+        self.assertIn("__DEPLOYDASH_APP_EXEC_TIMEOUT__", exec_command)
+        self.assertIn("/proc/[0-9]*/stat", exec_command)
+        # The SSH call outlives the deadline by the kill budget so the
+        # container-side cleanup finishes before the client gives up.
+        exec_index = session.host.commands.index(exec_command)
+        self.assertGreater(
+            session.host.command_timeouts[exec_index],
+            45,
+        )
 
     @patch("engine.create_runtime_session")
     def test_app_exec_operation_emits_terminal_result_event(self, mock_create_runtime_session):

@@ -1344,6 +1344,13 @@ class _ThrowingJournalReleaseRepository implements AppReleaseRepository {
     return const [];
   }
 
+  @override
+  Future<List<ProjectManagedOperationJournalRecord>> listPendingJournal({
+    int limit = 100,
+  }) async {
+    return const [];
+  }
+
   /// Keeps restart recovery inert for this journal-creation failure fake.
   @override
   Future<ProjectManagedOperationJournalRecord?>

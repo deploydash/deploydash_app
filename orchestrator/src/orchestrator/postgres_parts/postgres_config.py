@@ -33,6 +33,7 @@ POSTGRES_INTENT_DEFAULTS = {
     "confirmed_normalize_users": None,
     "confirmed_lost_connect_roles": None,
     "database_name": None,
+    "reconcile_action": None,
     "schema_name": None,
     "table_name": None,
     "username": None,
@@ -140,6 +141,7 @@ class PostgresServiceConfig:
     confirmed_normalize_users: tuple[str, ...] | None
     confirmed_lost_connect_roles: tuple[str, ...] | None
     database_name: str | None
+    reconcile_action: str | None
     schema_name: str | None
     table_name: str | None
     username: str | None
@@ -249,6 +251,18 @@ def parse_postgres_service_config(raw_data):
         settings.get("database_name"),
         "settings.database_name",
     )
+    reconcile_action = _optional_string(
+        settings.get("reconcile_action"),
+        "settings.reconcile_action",
+    )
+    if reconcile_action is not None and reconcile_action not in (
+        "inspect",
+        "adopt",
+        "drop",
+    ):
+        raise PostgresConfigValidationError(
+            "settings.reconcile_action must be one of: inspect, adopt, drop.",
+        )
     schema_name = _optional_string(settings.get("schema_name"), "settings.schema_name")
     table_name = _optional_string(settings.get("table_name"), "settings.table_name")
     username = _optional_string(settings.get("username"), "settings.username")
@@ -380,6 +394,7 @@ def parse_postgres_service_config(raw_data):
         confirmed_normalize_users=confirmed_normalize_users,
         confirmed_lost_connect_roles=confirmed_lost_connect_roles,
         database_name=database_name,
+        reconcile_action=reconcile_action,
         schema_name=schema_name,
         table_name=table_name,
         username=username,

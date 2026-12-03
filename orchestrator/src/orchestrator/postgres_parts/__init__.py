@@ -34,6 +34,10 @@ _SETTINGS_PROPERTIES = {
     "confirmed_normalize_users": {"type": ["array", "null"], "items": {"type": "string"}},
     "confirmed_lost_connect_roles": {"type": ["array", "null"], "items": {"type": "string"}},
     "database_name": {"type": ["string", "null"]},
+    "reconcile_action": {
+        "type": ["string", "null"],
+        "enum": ["inspect", "adopt", "drop", None],
+    },
     "schema_name": {"type": ["string", "null"]},
     "table_name": {"type": ["string", "null"]},
     "username": {"type": ["string", "null"]},
@@ -399,6 +403,17 @@ OPERATIONS = {
                 "backup_database_name",
             ),
             needs_backup_destination=True,
+        ),
+    },
+    "restore_reconcile": {
+        "id": "restore_reconcile",
+        "label": "Reconcile interrupted restore",
+        "description": "Inspect a restore target left behind by an interrupted restore, and adopt or drop it",
+        "params_schema": _params_schema(
+            required_settings=(
+                "project_slug",
+                "database_name",
+            ),
         ),
     },
     "restore_run_now": {

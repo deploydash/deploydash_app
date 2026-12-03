@@ -94,7 +94,7 @@ void main() {
     );
 
     test(
-      'runs every saved cleanup step and preserves secrets outside recovery',
+      'runs every saved cleanup step and clears its recovery record',
       () async {
         await backupRepository.upsertDestination(
           const BackupDestinationRecord(
@@ -188,12 +188,11 @@ void main() {
           'postgres/project_delete',
         );
         expect(projectDeleteSettings.containsKey('host_port'), isFalse);
-        final recovery = (await recoveryRepository.getRecovery('project-1'))!;
         expect(
-          recovery.steps.every((step) => step.status.name == 'success'),
-          isTrue,
+          await recoveryRepository.listRecoveries(),
+          isEmpty,
+          reason: 'a finished deletion leaves no recovery card behind',
         );
-        expect(recovery.toString(), isNot(contains('secret-value')));
       },
       skip: !sqliteAvailable,
     );
@@ -255,6 +254,11 @@ void main() {
         );
 
         expect(outcome.completed, isTrue);
+        expect(
+          await recoveryRepository.listRecoveries(),
+          isEmpty,
+          reason: 'a finished deletion leaves no recovery card behind',
+        );
         final executeParams =
             _projectDeleteCalls(sshService).last['params']
                 as Map<String, dynamic>;
@@ -270,6 +274,36 @@ void main() {
     test(
       'postgres project delete surfaces a drift refusal as a failed step',
       () async {
+        await backupRepository.upsertDestination(
+          const BackupDestinationRecord(
+            id: 'destination-1',
+            projectId: 'project-1',
+            serverId: 'server-1',
+            name: 'B2',
+            type: BackupDestinationType.s3,
+            config: <String, dynamic>{
+              'prefix': 'e2e/run',
+              'access_key_id': 'key-id',
+              'secret_access_key': 'secret-value',
+              'region': 'eu-central-003',
+              'endpoint': 's3.example.invalid',
+              'force_path_style': true,
+            },
+          ),
+        );
+        await backupRepository.upsertPolicy(
+          const BackupPolicyRecord(
+            id: 'policy-1',
+            projectId: 'project-1',
+            serverId: 'server-1',
+            name: 'Daily database',
+            destinationId: 'destination-1',
+            databaseName: 'dd_app',
+            scheduleMode: 'daily_once',
+            time1Hhmm: '02:00',
+            managedTaskId: 'backup-task-1',
+          ),
+        );
         sshService.queuedResponses['postgres/project_delete'] = [
           <String, dynamic>{
             'status': 'success',
@@ -291,11 +325,17 @@ void main() {
 
         expect(outcome.completed, isFalse);
         expect(outcome.messages.join(' '), contains('no longer matches'));
+        expect(
+          await recoveryRepository.listRecoveries(),
+          hasLength(1),
+          reason: 'a failed deletion keeps its recovery card',
+        );
         final recovery = (await recoveryRepository.getRecovery('project-1'))!;
         final deleteStep = recovery.steps.firstWhere(
           (step) => step.id == 'postgres_project',
         );
         expect(deleteStep.status, ProjectDeletionStepStatus.failed);
+        expect(recovery.toString(), isNot(contains('secret-value')));
         expect(_projectDeleteCalls(sshService), hasLength(2));
       },
       skip: !sqliteAvailable,

@@ -47,11 +47,19 @@ from ..shell_output import parse_key_values as _parse_key_values
 # ruff: noqa: F403, F405
 from .agent_access import *
 from .backup_support import *
-from .database_lifecycle import _postgres_force_drop_database_shell
+from .database_lifecycle import (
+    _postgres_force_drop_database,
+    _postgres_force_drop_database_shell,
+)
 from .local_import_support import *
 from .project_registry import (
+    _CLUSTER_NAME_EXISTS_SQL,
+    _REGISTRY_DATABASES_TABLE,
     _ensure_postgres_project_registry,
+    _postgres_registry_lookup_sql,
+    _postgres_registry_owner_slug,
     _postgres_registry_register_database_sql,
+    _postgres_registry_unregister_database_sql,
     _require_postgres_resource_owners,
 )
 from .service_configuration import *
@@ -792,6 +800,194 @@ def handle_backup_operation(request):
             "target_database_name": restore_payload["target_database_name"],
         }
         # end coverage-gate
+
+    if operation_id == "restore_reconcile":
+        if postgres_config.database_name is None:
+            return ctx.error_result(
+                "ENGINE_VALIDATION_ERROR",
+                "settings.database_name is required.",
+                stage="validate_request",
+            )
+        try:
+            remote_name = _postgres_prefixed_name(
+                project_prefix,
+                postgres_config.database_name,
+                "settings.database_name",
+            )
+        except PostgresConfigValidationError as exc:
+            return ctx.error_result(
+                "ENGINE_VALIDATION_ERROR",
+                str(exc),
+                stage="validate_request",
+            )
+        action = postgres_config.reconcile_action or "inspect"
+        if request.dry_run:
+            action = "inspect"
+
+        def _verdict_response(verdict, message, **extra):
+            return {
+                "status": "success",
+                "code": "OK",
+                "msg": message,
+                "operation_id": operation_id,
+                "project_slug": postgres_config.project_slug,
+                "database": postgres_config.database_name,
+                "database_name": remote_name,
+                "action": action,
+                "dry_run": bool(request.dry_run),
+                "verdict": verdict,
+                **extra,
+            }
+
+        registry_error = _ensure_postgres_project_registry(
+            ctx,
+            session,
+            postgres_config,
+            emit,
+        )
+        if registry_error is not None:
+            return registry_error
+
+        exists_status, exists_output = _run_postgres_psql_query_impl(
+            ctx,
+            session,
+            postgres_config,
+            _CLUSTER_NAME_EXISTS_SQL["database"].format(
+                name=_postgres_sql_literal(remote_name),
+            ),
+            emit=emit,
+        )
+        if not exists_status:
+            return ctx.error_result(
+                "ENGINE_RUNTIME_ERROR",
+                "Could not inspect the restore target database.",
+                stage="execute_runtime_operation",
+                details=ctx.command_error_details(exists_output) or "remote command failed",
+            )
+        present = _postgres_output_has_one(exists_output)
+        owner_status, owner_output = _run_postgres_psql_query_impl(
+            ctx,
+            session,
+            postgres_config,
+            _postgres_registry_lookup_sql(
+                _REGISTRY_DATABASES_TABLE,
+                "project_slug",
+                "datname",
+                remote_name,
+            ),
+            emit=emit,
+        )
+        if not owner_status:
+            return ctx.error_result(
+                "ENGINE_RUNTIME_ERROR",
+                "Could not inspect restore target ownership.",
+                stage="execute_runtime_operation",
+                details=ctx.command_error_details(owner_output) or "remote command failed",
+            )
+        owner_slug = _postgres_registry_owner_slug(owner_output)
+        owned_elsewhere = owner_slug is not None and owner_slug != postgres_config.project_slug
+        owned_here = present and owner_slug == postgres_config.project_slug
+
+        if action == "inspect":
+            if owned_elsewhere:
+                return _verdict_response(
+                    "owned_elsewhere",
+                    "The database is registered to another project.",
+                    owner_project_slug=owner_slug,
+                )
+            if owned_here:
+                return _verdict_response(
+                    "registered",
+                    "The database exists and is registered to this project.",
+                )
+            if not present:
+                return _verdict_response(
+                    "no_residue",
+                    "The restore target does not exist; its name is free to retry.",
+                )
+            return _verdict_response(
+                "orphaned",
+                "The database exists but has no ownership record.",
+            )
+        if owned_elsewhere:
+            return ctx.error_result(
+                "ENGINE_VALIDATION_ERROR",
+                "The database is registered to another project.",
+                stage="validate_request",
+            )
+        if owned_here:
+            if action == "adopt":
+                return _verdict_response(
+                    "already_adopted",
+                    "The database is already registered to this project.",
+                )
+            return ctx.error_result(
+                "ENGINE_VALIDATION_ERROR",
+                "The database is registered; drop refuses a managed database.",
+                stage="validate_request",
+            )
+        if action == "adopt":
+            if not present:
+                return ctx.error_result(
+                    "ENGINE_VALIDATION_ERROR",
+                    "The database does not exist; nothing to adopt.",
+                    stage="validate_request",
+                )
+            adopt_status, adopt_output = _run_postgres_psql_query_impl(
+                ctx,
+                session,
+                postgres_config,
+                _postgres_registry_register_database_sql(
+                    remote_name,
+                    postgres_config.project_slug,
+                    replace=False,
+                ),
+                emit=emit,
+            )
+            if not adopt_status:
+                return ctx.error_result(
+                    "ENGINE_RUNTIME_ERROR",
+                    "Could not register the orphaned database.",
+                    stage="execute_runtime_operation",
+                    details=ctx.command_error_details(adopt_output) or "remote command failed",
+                )
+            return _verdict_response(
+                "adopted",
+                "The orphaned database is registered to this project.",
+            )
+        if not present:
+            return _verdict_response(
+                "already_gone",
+                "The database does not exist; nothing to drop.",
+            )
+        drop_status, drop_output = _postgres_force_drop_database(
+            ctx, session, postgres_config, remote_name, emit
+        )
+        if not drop_status:
+            return ctx.error_result(
+                "ENGINE_RUNTIME_ERROR",
+                "Could not drop the orphaned database.",
+                stage="execute_runtime_operation",
+                details=ctx.command_error_details(drop_output) or "remote command failed",
+            )
+        unregister_status, unregister_output = _run_postgres_psql_query_impl(
+            ctx,
+            session,
+            postgres_config,
+            _postgres_registry_unregister_database_sql(remote_name),
+            emit=emit,
+        )
+        if not unregister_status:
+            return ctx.error_result(
+                "ENGINE_RUNTIME_ERROR",
+                "Could not unregister the dropped database.",
+                stage="execute_runtime_operation",
+                details=ctx.command_error_details(unregister_output) or "remote command failed",
+            )
+        return _verdict_response(
+            "dropped",
+            "The orphaned database was dropped.",
+        )
 
 
 __all__ = tuple(name for name in globals() if not name.startswith("__"))
