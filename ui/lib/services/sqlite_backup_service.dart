@@ -960,10 +960,12 @@ Future<void> createConsistentEncryptedSnapshot({
 }) async {
   final sourceDb = sqlite.sqlite3.open(sourcePath);
   try {
+    configureAppDatabaseBusyTimeout(sourceDb);
     configureAppDatabaseEncryption(sourceDb, passphrase: passphrase);
     final sourceUserVersion = readSqliteUserVersion(sourceDb);
     final snapshotDb = sqlite.sqlite3.open(snapshotPath);
     try {
+      configureAppDatabaseBusyTimeout(snapshotDb);
       configureAppDatabaseEncryption(snapshotDb, passphrase: passphrase);
       await sourceDb.backup(snapshotDb, nPage: -1).drain<void>();
       _writeSnapshotMetadata(

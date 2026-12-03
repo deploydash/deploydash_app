@@ -2068,6 +2068,7 @@ Future<bool> _validatePassphraseForFile(
   }
   final database = sqlite.sqlite3.open(file.path);
   try {
+    configureAppDatabaseBusyTimeout(database);
     configureAppDatabaseEncryption(database, passphrase: trimmedPassphrase);
     database.select('SELECT COUNT(*) AS c FROM sqlite_master;');
     return true;
@@ -2383,6 +2384,7 @@ Future<void> enforceSqliteBackupFormatVersion({
 
   final database = sqlite.sqlite3.open(sourceFile.path);
   try {
+    configureAppDatabaseBusyTimeout(database);
     configureAppDatabaseEncryption(database, passphrase: passphrase.trim());
     final tableRows = database.select(
       "SELECT name FROM sqlite_master WHERE type = 'table' "
