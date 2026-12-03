@@ -521,6 +521,54 @@ class TestPostgresProjectOperations(PostgresHelpersTestCase):
         self.assertEqual(result["indexes"][0]["name"], "users_pkey")
         self.assertEqual(result["foreign_keys"][0]["name"], "users_org_id_fkey")
 
+    def test_describe_table_reads_constraints_as_the_owner(self):
+        # #80: information_schema filters constraints beyond SELECT, so the
+        # reader role omits primary keys. Constraint inventory runs as the
+        # session owner against the same scoped database; columns stay reader.
+        seen_users = {}
+
+        def fake_query(_session, _config, sql, database="postgres", emit=None, run_as_user=None):
+            del emit
+            if "SELECT 1 FROM pg_database WHERE datname =" in sql:
+                return True, _FakeOutput(stdout_lines=["1"])
+            if "current_setting('server_version')" in sql:
+                return True, _FakeOutput(stdout_lines=["17.8"])
+            if "SELECT c.relkind " in sql:
+                return True, _FakeOutput(stdout_lines=["r"])
+            if "FROM information_schema.columns " in sql:
+                seen_users["columns"] = run_as_user
+                return True, _FakeOutput(stdout_lines=["[]"])
+            if "tc.constraint_type = 'PRIMARY KEY'" in sql:
+                seen_users["primary_key_columns"] = run_as_user
+                return True, _FakeOutput(stdout_lines=['["id"]'])
+            if "FROM pg_indexes " in sql:
+                seen_users["indexes"] = run_as_user
+                return True, _FakeOutput(stdout_lines=["[]"])
+            if "tc.constraint_type = 'FOREIGN KEY'" in sql:
+                seen_users["foreign_keys"] = run_as_user
+                return True, _FakeOutput(stdout_lines=["[]"])
+            raise AssertionError(sql)
+
+        result = self._run_project_operation(
+            "project_describe_table",
+            settings={
+                "project_slug": "test",
+                "database_name": "app",
+                "schema_name": "public",
+                "table_name": "users",
+                "postgres_version": "17",
+                "superuser_password": "secret",
+            },
+            query_handler=fake_query,
+        )
+
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["primary_key_columns"], ["id"])
+        self.assertIsNone(seen_users["primary_key_columns"])
+        self.assertIsNone(seen_users["foreign_keys"])
+        self.assertIsNotNone(seen_users["columns"])
+        self.assertIsNotNone(seen_users["indexes"])
+
     def test_run_project_operation_describe_table_validates_missing_and_invalid_relations(self):
         def missing_table_name_query(
             _session, _config, sql, database="postgres", emit=None, run_as_user=None
@@ -781,8 +829,49 @@ class TestPostgresProjectOperations(PostgresHelpersTestCase):
             },
             query_handler=explain_invalid_json_query,
         )
-        self.assertEqual(explain_invalid_json["status"], "success")
-        self.assertEqual(explain_invalid_json["plan"], [])
+        # #78: an unparseable plan is an error, never a silent empty plan.
+        self.assertEqual(explain_invalid_json["status"], "error")
+        self.assertIn("Could not parse project database query plan", explain_invalid_json["msg"])
+
+    def test_run_project_operation_explain_readonly_query_parses_multiline_json(self):
+        pretty_plan = (
+            "[\n"
+            "  {\n"
+            '    "Plan": {\n'
+            '      "Node Type": "Seq Scan",\n'
+            '      "Relation Name": "users"\n'
+            "    }\n"
+            "  }\n"
+            "]"
+        )
+
+        def fake_query(_session, _config, sql, database="postgres", emit=None, run_as_user=None):
+            del emit, run_as_user
+            if "SELECT 1 FROM pg_database WHERE datname =" in sql:
+                return True, _FakeOutput(stdout_lines=["1"])
+            if "current_setting('server_version')" in sql:
+                return True, _FakeOutput(stdout_lines=["17.8"])
+            if "EXPLAIN (FORMAT JSON, VERBOSE TRUE, COSTS TRUE)" in sql:
+                return True, _FakeOutput(
+                    stdout_lines=["BEGIN", *pretty_plan.splitlines(), "ROLLBACK"]
+                )
+            raise AssertionError(sql)
+
+        result = self._run_project_operation(
+            "project_explain_readonly_query",
+            settings={
+                "project_slug": "test",
+                "database_name": "app",
+                "sql": "SELECT * FROM users",
+                "postgres_version": "17",
+                "superuser_password": "secret",
+            },
+            query_handler=fake_query,
+        )
+
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["plan"][0]["Plan"]["Node Type"], "Seq Scan")
+        self.assertEqual(result["plan"][0]["Plan"]["Relation Name"], "users")
 
     def test_run_project_operation_execute_readonly_query_truncates_rows(self):
         captured = []
@@ -829,6 +918,37 @@ class TestPostgresProjectOperations(PostgresHelpersTestCase):
         data_sql = next(sql for sql, _database in captured if "json_agg(row_to_json(t))" in sql)
         self.assertIn("LIMIT 2", data_sql)
         self.assertIn(") AS t; ROLLBACK;", data_sql)
+
+    def test_run_project_operation_execute_readonly_query_skips_status_lines_in_columns(self):
+        def fake_query(_session, _config, sql, database="postgres", emit=None, run_as_user=None):
+            del emit, run_as_user
+            if "SELECT 1 FROM pg_database WHERE datname =" in sql:
+                return True, _FakeOutput(stdout_lines=["1"])
+            if "current_setting('server_version')" in sql:
+                return True, _FakeOutput(stdout_lines=["17.8"])
+            if (
+                "COPY (SELECT * FROM (SELECT id, email FROM users) AS deploydash_query LIMIT 0)"
+                in sql
+            ):
+                return True, _FakeOutput(stdout_lines=["BEGIN", "SET", "id,email", "ROLLBACK"])
+            if "json_agg(row_to_json(t))" in sql:
+                return True, _FakeOutput(stdout_lines=['[{"id":"u_1","email":"a@example.com"}]'])
+            raise AssertionError(sql)
+
+        result = self._run_project_operation(
+            "project_execute_readonly_query",
+            settings={
+                "project_slug": "test",
+                "database_name": "app",
+                "sql": "SELECT id, email FROM users",
+                "postgres_version": "17",
+                "superuser_password": "secret",
+            },
+            query_handler=fake_query,
+        )
+
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["columns"], ["id", "email"])
 
     def test_run_project_operation_execute_readonly_query_rejects_large_result(self):
         def fake_query(_session, _config, sql, database="postgres", emit=None, run_as_user=None):

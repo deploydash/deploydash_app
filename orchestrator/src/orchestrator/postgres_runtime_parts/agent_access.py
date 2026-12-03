@@ -30,7 +30,7 @@ def _postgres_psql_query_shell(sql, database="postgres", run_as_user=None):
         f"docker exec {password_flag}"
         '"${CONTAINER_NAME}" '
         f"psql -v ON_ERROR_STOP=1 {user_flag} "
-        f"-d {quoted_database} -tA -c {quoted_sql}"
+        f"-d {quoted_database} -tA -q -c {quoted_sql}"
     )
 
 
@@ -355,8 +355,13 @@ def _run_postgres_agent_readonly_query(
             )
         try:
             plan = _postgres_collect_json_rows(explain_output)
-        except (json.JSONDecodeError, ValueError):
-            plan = []
+        except (json.JSONDecodeError, ValueError) as exc:
+            return ctx.error_result(
+                "ENGINE_RUNTIME_ERROR",
+                "Could not parse project database query plan.",
+                stage="execute_runtime_operation",
+                details=str(exc),
+            )
         return {
             **base_response,
             "msg": "Project database query plan collected.",
@@ -442,9 +447,36 @@ def _run_postgres_agent_readonly_query(
     return result_payload
 
 
+# Whole-line psql status output. -q suppresses these, but a server that
+# ignores the flag must not corrupt parsers that read the first row.
+_PSQL_STATUS_LINES = frozenset({"BEGIN", "COMMIT", "ROLLBACK", "START TRANSACTION", "SET", "RESET"})
+
+
+def _postgres_without_status_lines(lines):
+    """Drop leading and trailing whole-line psql status output.
+
+    Only inside a transaction block: every caller wraps its query in
+    BEGIN/ROLLBACK, so noise always starts with BEGIN, while status-looking
+    rows without it are query data and must survive.
+
+    Keeps at least one line: a lone status-looking row is data, not noise.
+    """
+    if not lines or lines[0].strip() != "BEGIN":
+        return lines
+    start, end = 0, len(lines)
+    while start + 1 < end and lines[start].strip() in _PSQL_STATUS_LINES:
+        start += 1
+    while end - 1 > start and lines[end - 1].strip() in _PSQL_STATUS_LINES:
+        end -= 1
+    return lines[start:end]
+
+
 def _postgres_collect_csv_columns(output):
     stdout_lines = getattr(output, "stdout_lines", None) or []
-    text = "\n".join(str(line) for line in stdout_lines if str(line).strip())
+    lines = _postgres_without_status_lines(
+        [str(line) for line in stdout_lines if str(line).strip()]
+    )
+    text = "\n".join(lines)
     if not text:
         return []
     reader = csv.reader(StringIO(text))
@@ -455,15 +487,35 @@ def _postgres_collect_csv_columns(output):
     return [str(item) for item in header]
 
 
+def _postgres_normalize_json_rows(parsed):
+    return [
+        {str(key): value for key, value in item.items()}
+        for item in parsed
+        if isinstance(item, dict)
+    ]
+
+
 def _postgres_collect_json_rows(output):
     stdout_lines = getattr(output, "stdout_lines", None) or []
-    last_decode_error = None
+    lines = _postgres_without_status_lines(
+        [str(raw_line).strip() for raw_line in stdout_lines if str(raw_line).strip()]
+    )
+    if not lines:
+        return []
+    # Whole-output parse first: EXPLAIN FORMAT JSON pretty-prints across
+    # lines, so no single line parses on its own.
+    try:
+        parsed = json.loads("\n".join(lines))
+    except json.JSONDecodeError:
+        parsed = None
+    if isinstance(parsed, list):
+        return _postgres_normalize_json_rows(parsed)
+    if parsed is not None:
+        raise ValueError("query result payload must be a JSON array")
     # Fallback: some builds answer with a single JSON line instead of the
     # KEY=value protocol, so the raw lines are still needed here.
-    for raw_line in reversed(getattr(output, "stdout_lines", None) or []):
-        line = str(raw_line).strip()
-        if not line:
-            continue
+    last_decode_error = None
+    for line in reversed(lines):
         try:
             parsed = json.loads(line)
         except json.JSONDecodeError as exc:
@@ -471,13 +523,7 @@ def _postgres_collect_json_rows(output):
             continue
         if not isinstance(parsed, list):
             raise ValueError("query result payload must be a JSON array")
-        rows = []
-        for item in parsed:
-            if isinstance(item, dict):
-                rows.append({str(key): value for key, value in item.items()})
-        return rows
-    if not stdout_lines:
-        return []
+        return _postgres_normalize_json_rows(parsed)
     if last_decode_error is not None:
         raise last_decode_error
     return []

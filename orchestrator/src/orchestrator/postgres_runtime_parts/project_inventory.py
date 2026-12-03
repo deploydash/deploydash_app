@@ -624,6 +624,16 @@ def handle_project_inventory(request):
                 "indexes": indexes_sql,
                 "foreign_keys": foreign_keys_sql,
             }
+            # information_schema filters constraints beyond SELECT, so the
+            # reader role omits primary and foreign keys. Constraint
+            # inventory runs as the session owner against the same scoped
+            # database; columns and indexes stay reader-scoped (#80).
+            metadata_users = {
+                "columns": reader_name,
+                "primary_key_columns": None,
+                "indexes": reader_name,
+                "foreign_keys": None,
+            }
             metadata = {}
             for key, sql in metadata_queries.items():
                 meta_status, meta_output = _run_postgres_psql_query_impl(
@@ -633,7 +643,7 @@ def handle_project_inventory(request):
                     sql,
                     database=database_name,
                     emit=emit,
-                    run_as_user=reader_name,
+                    run_as_user=metadata_users[key],
                 )
                 if not meta_status:
                     return ctx.error_result(

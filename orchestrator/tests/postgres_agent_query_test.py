@@ -99,6 +99,7 @@ class TestPostgresAgentQuery(PostgresHelpersTestCase):
         self.assertIn('psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER}"', host.commands[0])
         self.assertIn('-e PGPASSWORD="${POSTGRES_PASSWORD}"', host.commands[0])
         self.assertIn("-d dd_test_app", host.commands[0])
+        self.assertIn("-tA -q", host.commands[0])
         self.assertEqual(host.kwargs[0].get("_timeout"), 60)
         self.assertTrue(host.kwargs[0].get("_sudo"))
 
@@ -125,6 +126,7 @@ class TestPostgresAgentQuery(PostgresHelpersTestCase):
             host.commands[0],
         )
         self.assertNotIn("-e PGPASSWORD", host.commands[0])
+        self.assertIn("-tA -q", host.commands[0])
 
     def test_validate_agent_query_sql_accepts_select_and_with(self):
         self.assertEqual(
@@ -192,6 +194,56 @@ class TestPostgresAgentQuery(PostgresHelpersTestCase):
             engine_postgres_ops._postgres_collect_json_rows(
                 _FakeOutput(stdout_lines=['{"id":"u_1"}']),
             )
+
+    def test_collectors_join_multiline_json_and_skip_status_lines(self):
+        self.assertEqual(
+            engine_postgres_ops._postgres_collect_json_rows(
+                _FakeOutput(
+                    stdout_lines=[
+                        "BEGIN",
+                        "[",
+                        '  {"id": "u_1"},',
+                        '  {"id": "u_2"}',
+                        "]",
+                        "ROLLBACK",
+                    ],
+                ),
+            ),
+            [{"id": "u_1"}, {"id": "u_2"}],
+        )
+        self.assertEqual(
+            engine_postgres_ops._postgres_collect_json_rows(_FakeOutput(stdout_lines=[])),
+            [],
+        )
+        self.assertEqual(
+            engine_postgres_ops._postgres_collect_json_rows(
+                _FakeOutput(stdout_lines=['[1, {"id": "u_2"}]']),
+            ),
+            [{"id": "u_2"}],
+        )
+        self.assertEqual(
+            engine_postgres_ops._postgres_collect_csv_columns(
+                _FakeOutput(stdout_lines=["BEGIN", "SET", "id,email", "ROLLBACK"]),
+            ),
+            ["id", "email"],
+        )
+        self.assertEqual(
+            engine_postgres_ops._postgres_collect_csv_columns(_FakeOutput(stdout_lines=[])),
+            [],
+        )
+
+    def test_status_strip_only_runs_inside_a_transaction_block(self):
+        strip = engine_postgres_ops._postgres_without_status_lines
+        # Transaction noise always starts with BEGIN; status-looking rows
+        # without it are query data and must survive (PR #120 review).
+        self.assertEqual(
+            strip(["BEGIN", "SET", "SET", "id,email", "ROLLBACK"]),
+            ["id,email"],
+        )
+        self.assertEqual(strip(["SET", "active"]), ["SET", "active"])
+        self.assertEqual(strip(["name", "SET"]), ["name", "SET"])
+        self.assertEqual(strip(["BEGIN"]), ["BEGIN"])
+        self.assertEqual(strip([]), [])
 
 
 if __name__ == "__main__":

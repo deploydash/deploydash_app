@@ -461,8 +461,14 @@ extension _DatabaseTabPostgresOperations on _DatabaseTabViewState {
       );
       final responsePassword =
           response['password']?.toString().trim() ?? parsedConnection.password;
+      // Prefer the engine's authoritative remote identities. Rotation
+      // answers logical names plus remote_username and no database; falling
+      // back to the request echo would store and select logical names that
+      // build a broken URI.
       final responseUsername =
-          response['username']?.toString().trim() ?? parsedConnection.username;
+          response['remote_username']?.toString().trim() ??
+          response['username']?.toString().trim() ??
+          parsedConnection.username;
       final responseDatabase =
           response['database_name']?.toString().trim() ??
           parsedConnection.databaseName;
@@ -470,7 +476,9 @@ extension _DatabaseTabPostgresOperations on _DatabaseTabViewState {
           responseUsername ?? settingsOverrides['username']?.toString().trim();
       final resolvedDatabase =
           responseDatabase ??
-          settingsOverrides['database_name']?.toString().trim();
+          (operationId == 'project_rotate_password'
+              ? _selectedDatabase
+              : settingsOverrides['database_name']?.toString().trim());
       final journalReplayResult = _databaseJournalReplayResult(
         response: response,
         settingsOverrides: settingsOverrides,
