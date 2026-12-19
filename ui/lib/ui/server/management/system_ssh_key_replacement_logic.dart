@@ -5,8 +5,7 @@ import 'system_ssh_key_import.dart';
 typedef ServerSshKeyFilePicker = Future<XFile?> Function();
 typedef ServerSshKeyFileImporter =
     Future<ImportedSshKeyFile> Function(String filePath);
-typedef ServerSshKeySaver =
-    Future<void> Function({required String privateKey, String? publicKey});
+typedef ServerSshKeySaver = Future<void> Function({required String privateKey});
 
 class SshKeyReplacementResult {
   const SshKeyReplacementResult._({
@@ -41,10 +40,7 @@ Future<SshKeyReplacementResult> replaceStoredSshKeyWithDependencies({
 
   try {
     final importedKey = await importFile(file.path);
-    await saveImportedKey(
-      privateKey: importedKey.privateKey,
-      publicKey: importedKey.publicKey,
-    );
+    await saveImportedKey(privateKey: importedKey.privateKey);
     return SshKeyReplacementResult.success(importedKey);
   } catch (error) {
     return SshKeyReplacementResult.failure(error);

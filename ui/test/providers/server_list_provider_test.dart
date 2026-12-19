@@ -5,6 +5,7 @@ import 'package:ui/providers/server_list_provider.dart';
 import 'package:ui/providers/server_onboarding_provider.dart';
 import 'package:ui/providers/server_provider.dart';
 import 'package:ui/services/app_analytics_service.dart';
+import 'package:ui/services/ssh_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -41,6 +42,46 @@ Future<void> _waitForLoaded(ProviderContainer container) async {
   }
 }
 
+class _UnusedTaskClient implements EngineTaskClient {
+  @override
+  String cancelTask(int taskId) => throw UnimplementedError();
+
+  @override
+  String getRecentTaskHistory({int limit = 50}) => throw UnimplementedError();
+
+  @override
+  String getTaskResult(int taskId) => throw UnimplementedError();
+
+  @override
+  String pollTaskEvents(int taskId, {int maxEvents = 100}) =>
+      throw UnimplementedError();
+
+  @override
+  String startTask(String jsonPayload) => throw UnimplementedError();
+}
+
+class _RecordingSshService extends SSHService {
+  _RecordingSshService() : super(taskClient: _UnusedTaskClient());
+
+  final List<({String host, int port, String username})> refreshCalls = [];
+  Object? refreshError;
+
+  @override
+  Future<Result<Map<String, dynamic>>> refreshServerHostKey({
+    required String host,
+    int port = 22,
+    required String username,
+    void Function(Map<String, dynamic> event)? onEvent,
+    void Function(int taskId)? onTaskStarted,
+  }) async {
+    refreshCalls.add((host: host, port: port, username: username));
+    if (refreshError != null) {
+      throw refreshError!;
+    }
+    return const Ok(<String, dynamic>{'status': 'success'});
+  }
+}
+
 void main() {
   late ProviderContainer container;
   late _FakeServerRepository repository;
@@ -50,6 +91,7 @@ void main() {
   late Map<String, dynamic>? workflowSettings;
   late int workflowCalls;
   late int serverStateResetCount;
+  late _RecordingSshService sshService;
 
   setUp(() {
     repository = _FakeServerRepository();
@@ -59,11 +101,13 @@ void main() {
     workflowSettings = null;
     workflowCalls = 0;
     serverStateResetCount = 0;
+    sshService = _RecordingSshService();
     container = ProviderContainer(
       overrides: [
         serverRepositoryProvider.overrideWithValue(repository),
         appPreferencesRepositoryProvider.overrideWithValue(preferences),
         appAnalyticsServiceProvider.overrideWithValue(analytics),
+        sshServiceProvider.overrideWithValue(sshService),
         serverConnectionPayloadResolverProvider.overrideWithValue(
           (server) async => <String, dynamic>{'host': server.host},
         ),
@@ -715,6 +759,44 @@ void main() {
       expect(state.onboardingStep, 'connected');
     },
   );
+
+  test('removeSelectedServer forgets the saved host identity', () async {
+    container.read(serverCatalogProvider);
+    await _waitForLoaded(container);
+    final notifier = container.read(serverCatalogProvider.notifier);
+
+    final first = await notifier.saveConnectedServer(
+      draft: _draft('Alpha'),
+      checkResult: const {'status': 'success'},
+    );
+    await notifier.selectServer(first.id);
+
+    await notifier.removeSelectedServer();
+
+    expect(sshService.refreshCalls, [
+      (host: '203.0.113.10', port: 22, username: 'root'),
+    ]);
+  });
+
+  test('removeSelectedServer still deletes when host forget fails', () async {
+    sshService.refreshError = StateError('engine down');
+    container.read(serverCatalogProvider);
+    await _waitForLoaded(container);
+    final notifier = container.read(serverCatalogProvider.notifier);
+
+    final first = await notifier.saveConnectedServer(
+      draft: _draft('Alpha'),
+      checkResult: const {'status': 'success'},
+    );
+    await notifier.selectServer(first.id);
+
+    final removedName = await notifier.removeSelectedServer();
+
+    expect(removedName, 'Alpha');
+    expect(sshService.refreshCalls, hasLength(1));
+    final state = container.read(serverCatalogProvider);
+    expect(state.servers, isEmpty);
+  });
 
   test(
     'saveConnectedServer surfaces failure and sets failed onboarding step',

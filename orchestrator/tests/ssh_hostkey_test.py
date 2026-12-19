@@ -73,6 +73,13 @@ class TestSshHostkey(unittest.TestCase):
                 known_hosts_file=None,
             ),
         )
+        self.assertIsNone(
+            ssh_hostkey.read_known_host_fingerprint(
+                host="   ",
+                port=22,
+                known_hosts_file="/tmp/known_hosts",
+            ),
+        )
 
     @patch("orchestrator.ssh_hostkey.subprocess.run")
     def test_read_known_host_fingerprint_tries_port_entry_and_handles_none_fingerprint(
@@ -107,6 +114,33 @@ class TestSshHostkey(unittest.TestCase):
                 ),
                 "SHA256:host",
             )
+
+    @patch("orchestrator.ssh_hostkey.subprocess.run")
+    def test_read_known_host_fingerprint_tries_bracketed_port_entry(
+        self,
+        run_mock,
+    ):
+        run_mock.side_effect = [
+            SimpleNamespace(returncode=1, stdout=""),
+            SimpleNamespace(returncode=1, stdout=""),
+            SimpleNamespace(returncode=0, stdout="host ssh-ed25519 AAAA\n"),
+            SimpleNamespace(returncode=0, stdout="123 SHA256:bracket comment"),
+        ]
+
+        result = ssh_hostkey.read_known_host_fingerprint(
+            host="example.com",
+            port=2222,
+            known_hosts_file="/tmp/known_hosts",
+        )
+
+        self.assertEqual(result, "SHA256:bracket")
+        find_entries = [
+            call.args[0][2] for call in run_mock.call_args_list if call.args[0][1] == "-F"
+        ]
+        self.assertEqual(
+            find_entries,
+            ["example.com", "example.com:2222", "[example.com]:2222"],
+        )
 
     @patch("orchestrator.ssh_hostkey.subprocess.run")
     def test_scan_remote_host_fingerprint_and_parser(self, run_mock):
@@ -238,6 +272,17 @@ class TestSshHostkey(unittest.TestCase):
                 expected_bytes, got_bytes = ssh_hostkey.host_keys_from_exception(error)
                 self.assertEqual(expected_bytes, b"expected-raw")
                 self.assertEqual(got_bytes, b"got-raw")
+
+    def test_host_keys_from_exception_chain_stops_after_eight_links(self):
+        current = RuntimeError("root")
+        for index in range(10):
+            wrapper = RuntimeError(f"wrap-{index}")
+            wrapper.__cause__ = current
+            current = wrapper
+        self.assertEqual(
+            ssh_hostkey.host_keys_from_exception(current),
+            (None, None),
+        )
 
     def test_host_keys_from_exception_chain_ignores_unusable_keys(self):
         self.assertEqual(

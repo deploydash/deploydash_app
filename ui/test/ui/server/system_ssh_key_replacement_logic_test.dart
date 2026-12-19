@@ -16,7 +16,7 @@ void main() {
           privateKey: 'unused',
         );
       },
-      saveImportedKey: ({required privateKey, publicKey}) async {},
+      saveImportedKey: ({required privateKey}) async {},
     );
 
     expect(result.cancelled, isTrue);
@@ -27,7 +27,6 @@ void main() {
 
   test('returns the imported key when replacement succeeds', () async {
     String? savedPrivateKey;
-    String? savedPublicKey;
 
     final result = await replaceStoredSshKeyWithDependencies(
       pickFile: () async => XFile('/tmp/id_ed25519'),
@@ -36,12 +35,10 @@ void main() {
         return const ImportedSshKeyFile(
           fileName: 'id_ed25519',
           privateKey: 'PRIVATE KEY',
-          publicKey: 'ssh-ed25519 AAA',
         );
       },
-      saveImportedKey: ({required privateKey, publicKey}) async {
+      saveImportedKey: ({required privateKey}) async {
         savedPrivateKey = privateKey;
-        savedPublicKey = publicKey;
       },
     );
 
@@ -49,7 +46,6 @@ void main() {
     expect(result.error, isNull);
     expect(result.importedKey?.fileName, 'id_ed25519');
     expect(savedPrivateKey, 'PRIVATE KEY');
-    expect(savedPublicKey, 'ssh-ed25519 AAA');
   });
 
   test('returns a failure when import throws', () async {
@@ -58,7 +54,7 @@ void main() {
       importFile: (_) => Future<ImportedSshKeyFile>.error(
         const FormatException('The selected private key file is empty.'),
       ),
-      saveImportedKey: ({required privateKey, publicKey}) async {},
+      saveImportedKey: ({required privateKey}) async {},
     );
 
     expect(result.cancelled, isFalse);
@@ -80,7 +76,7 @@ void main() {
         fileName: 'id_ed25519',
         privateKey: 'PRIVATE KEY',
       ),
-      saveImportedKey: ({required privateKey, publicKey}) {
+      saveImportedKey: ({required privateKey}) {
         return Future<void>.error(StateError('db write failed'));
       },
     );

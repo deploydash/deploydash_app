@@ -47,6 +47,7 @@ anchor_targets = {
         "update_selected_server_imported_ssh_key",
         "server_count_bucket_save",
         "server_count_bucket_remove",
+        "server_forget_host_keys_on_remove",
     ),
 }
 

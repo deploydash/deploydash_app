@@ -4,7 +4,7 @@ import 'package:ui/ui/server/management/system_ssh_key_import.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('reads a private key and sibling public key', () async {
+  test('ignores a sibling public key file', () async {
     final tempDirectory = await Directory.systemTemp.createTemp(
       'deploydash-ssh-import-',
     );
@@ -16,16 +16,19 @@ void main() {
 
     final privateKeyFile = File('${tempDirectory.path}/id_ed25519');
     await privateKeyFile.writeAsString('PRIVATE KEY\n');
-    await File('${privateKeyFile.path}.pub').writeAsString('ssh-ed25519 AAA\n');
+    // Invalid UTF-8: any attempt to read this sibling throws, so the
+    // import passing proves the sibling is never touched.
+    await File(
+      '${privateKeyFile.path}.pub',
+    ).writeAsBytes(<int>[0xff, 0xfe, 0x00]);
 
     final imported = await readImportedSshKeyFile(privateKeyFile.path);
 
     expect(imported.fileName, 'id_ed25519');
     expect(imported.privateKey, 'PRIVATE KEY\n');
-    expect(imported.publicKey, 'ssh-ed25519 AAA');
   });
 
-  test('reads a private key without a sibling public key', () async {
+  test('reads a private key', () async {
     final tempDirectory = await Directory.systemTemp.createTemp(
       'deploydash-ssh-import-',
     );
@@ -42,7 +45,6 @@ void main() {
 
     expect(imported.fileName, 'id_ed25519');
     expect(imported.privateKey, 'PRIVATE KEY\n');
-    expect(imported.publicKey, isNull);
   });
 
   test('rejects an empty private key file', () async {

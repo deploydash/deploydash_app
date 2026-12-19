@@ -2385,41 +2385,49 @@ void main() {
     );
   });
 
-  testWidgets('host key dialog shows the fingerprints from the check', (
-    tester,
-  ) async {
-    final notifier = _FakeServerNotifier(
-      checkError: 'SSH host key mismatch detected.',
-      checkErrorPayload: const <String, dynamic>{
-        'host_key_confirmation_required': true,
-        'host_key_mismatch': <String, dynamic>{
-          'host': '203.0.113.10',
-          'port': 22,
-          'old_fingerprint': 'SHA256:savedidentity',
-          'new_fingerprint': 'SHA256:replacementidentity',
+  testWidgets(
+    'host key mismatch asks immediately with details behind a reveal',
+    (tester) async {
+      final notifier = _FakeServerNotifier(
+        checkError: 'SSH host key mismatch detected.',
+        checkErrorPayload: const <String, dynamic>{
+          'host_key_confirmation_required': true,
+          'host_key_mismatch': <String, dynamic>{
+            'host': '203.0.113.10',
+            'port': 22,
+            'old_fingerprint': 'SHA256:savedidentity',
+            'new_fingerprint': 'SHA256:replacementidentity',
+          },
         },
-      },
-      refreshHostKeyResult: true,
-    );
-    await _pumpOnboarding(tester, serverNotifier: notifier);
+        refreshHostKeyResult: true,
+      );
+      await _pumpOnboarding(tester, serverNotifier: notifier);
 
-    await _fillCredentialForm(tester);
-    await tester.tap(find.byKey(const Key('server-check-button')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('server-accept-host-key-button')));
-    await tester.pumpAndSettle();
+      await _fillCredentialForm(tester);
+      await tester.tap(find.byKey(const Key('server-check-button')));
+      await tester.pumpAndSettle();
 
-    expect(find.text('Confirm this server change'), findsOneWidget);
-    expect(
-      find.text('Saved fingerprint: SHA256:savedidentity'),
-      findsOneWidget,
-    );
-    expect(
-      find.text('New fingerprint: SHA256:replacementidentity'),
-      findsOneWidget,
-    );
-    expect(find.text(hostKeyUnavailableFingerprintGuidance()), findsNothing);
-  });
+      // No Review tap: the dialog asks on its own, with fingerprints hidden
+      // until the user opens the technical reveal.
+      expect(find.text('This server looks different'), findsOneWidget);
+      expect(
+        find.text('Saved fingerprint: SHA256:savedidentity'),
+        findsNothing,
+      );
+
+      await tester.tap(find.text('Technical details'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Saved fingerprint: SHA256:savedidentity'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('New fingerprint: SHA256:replacementidentity'),
+        findsOneWidget,
+      );
+      expect(find.text(hostKeyUnavailableFingerprintGuidance()), findsNothing);
+    },
+  );
 
   testWidgets('host key dialog guides verification without fingerprints', (
     tester,
@@ -2433,16 +2441,16 @@ void main() {
     await _fillCredentialForm(tester);
     await tester.tap(find.byKey(const Key('server-check-button')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('server-accept-host-key-button')));
-    await tester.pumpAndSettle();
 
-    expect(find.text('Confirm this server change'), findsOneWidget);
+    expect(find.text('This server looks different'), findsOneWidget);
+    await tester.tap(find.text('Technical details'));
+    await tester.pumpAndSettle();
     expect(
       find.text('Saved fingerprint: $hostKeyFingerprintUnavailable'),
       findsOneWidget,
     );
     expect(find.text(hostKeyUnavailableFingerprintGuidance()), findsOneWidget);
-    // The operator may have verified out of band; blocking Continue would
+    // The operator may have verified out of band; blocking acceptance would
     // strand them with no way forward.
     final confirmButton = tester.widget<FilledButton>(
       find.byKey(const Key('server-host-key-change-confirm-button')),
@@ -2463,29 +2471,79 @@ void main() {
     await tester.tap(find.byKey(const Key('server-check-button')));
     await tester.pumpAndSettle();
 
-    expect(
-      find.byKey(const Key('server-accept-host-key-button')),
-      findsOneWidget,
-    );
-
-    await tester.tap(find.byKey(const Key('server-accept-host-key-button')));
-    await tester.pumpAndSettle();
-    expect(find.text('Confirm this server change'), findsOneWidget);
-    expect(find.bySemanticsLabel('Continue'), findsOneWidget);
+    expect(find.text('This server looks different'), findsOneWidget);
+    expect(find.bySemanticsLabel('Accept new key'), findsOneWidget);
     expect(find.bySemanticsLabel('Cancel'), findsOneWidget);
     expect(
       tester
-          .getSemantics(find.bySemanticsLabel('Continue'))
+          .getSemantics(find.bySemanticsLabel('Accept new key'))
           .flagsCollection
           .isButton,
       isTrue,
     );
 
-    await tester.tap(find.text('Continue'));
+    await tester.tap(find.text('Accept new key'));
     await tester.pumpAndSettle();
 
     expect(notifier.refreshHostKeyCalls, 1);
     expect(notifier.checkCalls, 2);
+    // The fake still reports a mismatch after refresh: the dialog must not
+    // reopen in a loop. The error stays with its Review button instead.
+    expect(find.text('This server looks different'), findsNothing);
+    expect(
+      find.byKey(const Key('server-accept-host-key-button')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('declining the host key dialog leaves an enabled check', (
+    tester,
+  ) async {
+    final notifier = _FakeServerNotifier(
+      checkError: 'SSH host key mismatch detected.',
+      refreshHostKeyResult: true,
+    );
+    await _pumpOnboarding(tester, serverNotifier: notifier);
+
+    await _fillCredentialForm(tester);
+    await tester.tap(find.byKey(const Key('server-check-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('This server looks different'), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const Key('server-host-key-change-cancel-button')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('This server looks different'), findsNothing);
+    expect(notifier.refreshHostKeyCalls, 0);
+    final checkButton = tester.widget<FilledButton>(
+      find.byKey(const Key('server-check-button')),
+    );
+    expect(checkButton.onPressed, isNotNull);
+  });
+
+  testWidgets('review button re-offers confirmation after a decline', (
+    tester,
+  ) async {
+    final notifier = _FakeServerNotifier(
+      checkError: 'SSH host key mismatch detected.',
+      refreshHostKeyResult: true,
+    );
+    await _pumpOnboarding(tester, serverNotifier: notifier);
+
+    await _fillCredentialForm(tester);
+    await tester.tap(find.byKey(const Key('server-check-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const Key('server-host-key-change-cancel-button')),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('server-accept-host-key-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('This server looks different'), findsOneWidget);
   });
 
   testWidgets('Services selection passes chosen Postgres version', (
@@ -2791,9 +2849,7 @@ void main() {
       await _fillCredentialForm(tester);
       await tester.tap(find.byKey(const Key('server-check-button')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('server-accept-host-key-button')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Continue'));
+      await tester.tap(find.text('Accept new key'));
       await tester.pumpAndSettle();
 
       expect(notifier.refreshHostKeyCalls, 1);
@@ -2818,8 +2874,6 @@ void main() {
 
       await _fillCredentialForm(tester);
       await tester.tap(find.byKey(const Key('server-check-button')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('server-accept-host-key-button')));
       await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(const Key('server-host-key-change-cancel-button')),
@@ -3232,12 +3286,10 @@ void main() {
       ]);
     });
 
-    testWidgets('key import keeps the soft-null empty path + sibling pub', (
-      tester,
-    ) async {
+    testWidgets('key import keeps the soft-null empty path', (tester) async {
       // D-69p1 characterization: an empty private file nulls (no import
-      // error) while the sibling .pub is still picked up. Sync I/O: async
-      // dart:io never completes under testWidgets without a pump.
+      // error). Sync I/O: async dart:io never completes under testWidgets
+      // without a pump.
       final tempDirectory = Directory.systemTemp.createTempSync(
         'deploydash-key-import-',
       );
@@ -3248,7 +3300,6 @@ void main() {
       });
       final privateFile = File('${tempDirectory.path}/id_ed25519');
       privateFile.writeAsStringSync('   \n');
-      File('${privateFile.path}.pub').writeAsStringSync('ssh-ed25519 AAA\n');
 
       final originalSelector = FileSelectorPlatform.instance;
       FileSelectorPlatform.instance = _FakeKeyFileSelector(privateFile.path);
@@ -3292,8 +3343,10 @@ void main() {
       tester,
     ) async {
       // D-69p1 characterization: the saved draft carries the private key
-      // byte-identical (untrimmed) and the sibling pub trimmed. Sync I/O:
-      // async dart:io never completes under testWidgets without a pump.
+      // byte-identical (untrimmed). A same-name sibling .pub sits alongside
+      // the fixture and is ignored: the import reads the picked file only.
+      // Sync I/O: async dart:io never completes under testWidgets without
+      // a pump.
       final tempDirectory = Directory.systemTemp.createTempSync(
         'deploydash-key-import-',
       );
@@ -3312,10 +3365,7 @@ void main() {
 
       // The check call carries the imported private key verbatim; the save
       // flow swaps in a managed keypair, so the check capture is the
-      // untrimmed pin. (The imported PUBLIC key is widget-unobservable —
-      // neither check nor save forwards it — so its trim behavior rests on
-      // the reader's pinned sibling block, which the routed handler mirrors
-      // verbatim.)
+      // untrimmed pin.
       final notifier = _FakeServerNotifier(
         checkResult: _successfulCheckResult(),
       );

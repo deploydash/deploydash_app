@@ -7,6 +7,7 @@ from pyinfra import logger as pyinfra_logger
 from pyinfra.api import Config, Inventory, State
 from pyinfra.api.connect import connect_all, disconnect_all
 from pyinfra.api.deploy import add_deploy, deploy
+from pyinfra.api.exceptions import PyinfraError
 from pyinfra.api.operations import run_ops
 from pyinfra.api.state import BaseStateCallback
 from pyinfra.operations import apt, files, server
@@ -38,6 +39,7 @@ def _is_noisy_connection_log(message):
 class _StateEventCallback(BaseStateCallback):
     def __init__(self, emit_event):
         self._emit_event = emit_event
+        self.first_connect_error = None
 
     def _emit(self, event_type, message, level="info", data=None):
         if self._emit_event is None:
@@ -135,6 +137,8 @@ class _StateEventCallback(BaseStateCallback):
         )
 
     def host_connect_error(self, state, host, error):
+        if self.first_connect_error is None:
+            self.first_connect_error = error
         self._emit(
             "pyinfra_host_connect_error",
             f"Connection failed for {host.name}.",
@@ -504,6 +508,23 @@ class PyinfraRuntimeSession:
         return {"disconnect_error": disconnect_error}
 
 
+def _connect_all_with_true_errors(state, callback):
+    """Connect inventory hosts, reraising the true connect failure.
+
+    pyinfra swallows each host's ConnectError into a log line and reports
+    only "No hosts remaining", which erases the difference between refused,
+    rejected, slow, unresolvable, and untrusted hosts. The state callback
+    stashes the first connect error it sees; surface it instead so callers
+    report the real cause.
+    """
+    try:
+        connect_all(state)
+    except PyinfraError as exc:
+        if callback.first_connect_error is not None and "no hosts remaining" in str(exc).lower():
+            raise callback.first_connect_error from exc
+        raise
+
+
 def create_runtime_session(
     host_name,
     connector_data,
@@ -533,7 +554,7 @@ def create_runtime_session(
     log_handler = _PyinfraLogHandler(emit_event)
     pyinfra_logger.addHandler(log_handler)
 
-    connect_all(state)
+    _connect_all_with_true_errors(state, callback)
 
     return PyinfraRuntimeSession(
         state=state,

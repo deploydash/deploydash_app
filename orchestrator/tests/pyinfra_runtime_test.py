@@ -1,3 +1,4 @@
+import socket
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,11 +8,13 @@ from unittest.mock import patch
 from pyinfra import logger as pyinfra_logger
 from pyinfra.api import Config, Inventory, State
 from pyinfra.api.connect import connect_all
+from pyinfra.api.exceptions import ConnectError, PyinfraError
 from pyinfra.operations import files, server
 
 from orchestrator.pyinfra_runtime import (
     PyinfraRuntimeSession,
     _bounded_failure_lines,
+    _connect_all_with_true_errors,
     _PyinfraLogHandler,
     _StateEventCallback,
     create_runtime_session,
@@ -604,6 +607,103 @@ class TestPyinfraCallbacks(unittest.TestCase):
         for event_type, _message, _level, data in events:
             if event_type.startswith("pyinfra_operation_"):
                 self.assertNotIn("op_hash", data or {})
+
+
+class TestConnectAllWithTrueErrors(unittest.TestCase):
+    def _callback_with(self, first_error):
+        callback = _StateEventCallback(None)
+        callback.first_connect_error = first_error
+        return callback
+
+    def test_passes_through_successful_connect(self):
+        callback = self._callback_with(None)
+        state = SimpleNamespace()
+        with patch(
+            "orchestrator.pyinfra_runtime.connect_all",
+            return_value=None,
+        ) as connect_mock:
+            _connect_all_with_true_errors(state, callback)
+        connect_mock.assert_called_once_with(state)
+
+    def test_reraises_stashed_error_on_no_hosts_remaining(self):
+        stashed = ConnectError("Authentication error (username=root)")
+        callback = self._callback_with(stashed)
+        with (
+            patch(
+                "orchestrator.pyinfra_runtime.connect_all",
+                side_effect=PyinfraError("No hosts remaining!"),
+            ),
+            self.assertRaises(ConnectError) as raised,
+        ):
+            _connect_all_with_true_errors(SimpleNamespace(), callback)
+        self.assertIs(raised.exception, stashed)
+
+    def test_reraises_original_without_stashed_error(self):
+        callback = self._callback_with(None)
+        original = PyinfraError("No hosts remaining!")
+        with (
+            patch(
+                "orchestrator.pyinfra_runtime.connect_all",
+                side_effect=original,
+            ),
+            self.assertRaises(PyinfraError) as raised,
+        ):
+            _connect_all_with_true_errors(SimpleNamespace(), callback)
+        self.assertIs(raised.exception, original)
+
+    def test_reraises_original_for_other_pyinfra_errors(self):
+        stashed = ConnectError("Authentication error (username=root)")
+        callback = self._callback_with(stashed)
+        original = PyinfraError("Something else broke")
+        with (
+            patch(
+                "orchestrator.pyinfra_runtime.connect_all",
+                side_effect=original,
+            ),
+            self.assertRaises(PyinfraError) as raised,
+        ):
+            _connect_all_with_true_errors(SimpleNamespace(), callback)
+        self.assertIs(raised.exception, original)
+
+    def test_non_pyinfra_errors_propagate_untouched(self):
+        callback = self._callback_with(ConnectError("stale"))
+        with (
+            patch(
+                "orchestrator.pyinfra_runtime.connect_all",
+                side_effect=ValueError("boom"),
+            ),
+            self.assertRaises(ValueError),
+        ):
+            _connect_all_with_true_errors(SimpleNamespace(), callback)
+
+    def test_host_connect_error_keeps_first_error(self):
+        callback = _StateEventCallback(None)
+        first = ConnectError("Authentication error (username=root)")
+        second = ConnectError("Could not connect")
+        host = SimpleNamespace(name="h")
+        callback.host_connect_error(None, host, first)
+        callback.host_connect_error(None, host, second)
+        self.assertIs(callback.first_connect_error, first)
+
+    def test_create_runtime_session_reraises_refused_connect_error(self):
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        closed_port = probe.getsockname()[1]
+        probe.close()
+        before = list(pyinfra_logger.handlers)
+        self.addCleanup(
+            lambda: [
+                pyinfra_logger.removeHandler(handler)
+                for handler in list(pyinfra_logger.handlers)
+                if handler not in before
+            ],
+        )
+        with self.assertRaises(ConnectError) as raised:
+            create_runtime_session(
+                host_name="127.0.0.1",
+                connector_data={"ssh_user": "root", "ssh_port": closed_port},
+            )
+        self.assertIn("Could not connect", str(raised.exception))
 
 
 class _FakeCreateInventory:

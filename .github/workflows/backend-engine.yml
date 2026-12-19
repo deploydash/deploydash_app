@@ -122,6 +122,7 @@ jobs:
           - server_overview_coverage.sh
           - server_system_coverage.sh
           - setup_server_coverage.sh
+          - ssh_connect_errors_coverage.sh
     defaults:
       run:
         working-directory: orchestrator

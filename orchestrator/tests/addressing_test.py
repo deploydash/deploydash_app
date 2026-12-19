@@ -6,6 +6,7 @@ from orchestrator.addressing import (
     format_host_port,
     format_url_host,
     is_ipv6_literal,
+    known_host_entry_forms,
     normalize_host,
     parse_ip_literal,
 )
@@ -96,6 +97,38 @@ class TestNormalizeHost(unittest.TestCase):
 
     def test_passes_through_hostname_unchanged(self):
         self.assertEqual(normalize_host("Edge.Example.com"), "Edge.Example.com")
+
+
+class TestKnownHostEntryForms(unittest.TestCase):
+    def test_returns_empty_for_unusable_host(self):
+        self.assertEqual(known_host_entry_forms(None, 22), [])
+        self.assertEqual(known_host_entry_forms("   ", 22), [])
+
+    def test_returns_bare_host_when_port_is_none(self):
+        self.assertEqual(
+            known_host_entry_forms("edge.example.com", None),
+            ["edge.example.com"],
+        )
+
+    def test_returns_all_spellings_for_hostname_and_port(self):
+        self.assertEqual(
+            known_host_entry_forms("edge.example.com", 2222),
+            [
+                "edge.example.com",
+                "edge.example.com:2222",
+                "[edge.example.com]:2222",
+            ],
+        )
+
+    def test_returns_bracketed_form_for_ipv6_literal(self):
+        self.assertEqual(
+            known_host_entry_forms("[2001:0db8::0001]", 2222),
+            [
+                "2001:db8::1",
+                "2001:db8::1:2222",
+                "[2001:db8::1]:2222",
+            ],
+        )
 
 
 if __name__ == "__main__":

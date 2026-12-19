@@ -2,7 +2,7 @@ import base64
 import hashlib
 import subprocess
 
-from .addressing import format_host_port, normalize_host
+from .addressing import known_host_entry_forms, normalize_host
 
 
 def host_key_mismatch_message(*, known_hosts_file):
@@ -29,13 +29,12 @@ def is_host_key_mismatch_error(error_message):
 
 
 def read_known_host_fingerprint(*, host, port, known_hosts_file):
-    normalized_host = normalize_host(host)
-    if not known_hosts_file or normalized_host is None:
+    if not known_hosts_file:
         return None
 
-    entries = [normalized_host]
-    if port is not None:
-        entries.append(format_host_port(normalized_host, port))
+    entries = known_host_entry_forms(host, port)
+    if not entries:
+        return None
 
     for entry in entries:
         try:

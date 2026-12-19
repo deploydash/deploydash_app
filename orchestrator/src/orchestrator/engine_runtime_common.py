@@ -9,7 +9,7 @@ import tempfile
 from paramiko import ECDSAKey, Ed25519Key, RSAKey
 from pyinfra.api.exceptions import ConnectError
 
-from .addressing import format_host_port, normalize_host
+from .addressing import format_host_port, known_host_entry_forms, normalize_host
 from .backup_error_details import format_command_error_details
 from .container_status import caddy_service_readiness_check_shell
 from .engine_context import SupportsRuntimeCommon
@@ -62,6 +62,11 @@ def _friendly_connect_error_message(ctx: SupportsRuntimeCommon, error_message):
         )
     if "could not resolve hostname" in lowered:
         return "Could not resolve hostname. Check the server host/address and DNS."
+    if "error reading ssh protocol banner" in lowered or "banner timeout" in lowered:
+        return (
+            "The server took too long to answer SSH. If it was just created "
+            "or rebooted, wait a minute and try again."
+        )
     if "could not connect" in lowered or "connection refused" in lowered:
         return (
             "Could not connect to the server. Verify host/port, firewall rules, "
@@ -88,13 +93,9 @@ def _refresh_known_host_entry(host, port, known_hosts_file):
     if not known_hosts_file:
         return False
 
-    normalized_host = normalize_host(host)
-    if normalized_host is None:
+    entries = known_host_entry_forms(host, port)
+    if not entries:
         return False
-
-    entries = [normalized_host]
-    if port is not None:
-        entries.append(format_host_port(normalized_host, port))
 
     changed = False
     for entry in entries:

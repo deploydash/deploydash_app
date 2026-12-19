@@ -604,13 +604,10 @@ class _SystemTabState extends ConsumerState<_SystemTab> {
           widget.pickSshKeyFile ??
           () => openFile(confirmButtonText: 'Select key'),
       importFile: widget.importSshKeyFile ?? readImportedSshKeyFile,
-      saveImportedKey: ({required privateKey, publicKey}) {
+      saveImportedKey: ({required privateKey}) {
         return ref
             .read(serverCatalogProvider.notifier)
-            .updateSelectedServerImportedSshKey(
-              privateKey: privateKey,
-              publicKey: publicKey,
-            );
+            .updateSelectedServerImportedSshKey(privateKey: privateKey);
       },
     );
 

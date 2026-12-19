@@ -1,10 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../data/local/server_repository.dart';
 import '../models/app_user_attribute.dart';
 import '../services/app_analytics_service.dart';
+import 'server_provider.dart';
 
 class ServerCatalogState {
   const ServerCatalogState({
@@ -107,6 +108,7 @@ class ServerCatalogNotifier extends Notifier<ServerCatalogState> {
       return null;
     }
     await ref.read(serverRepositoryProvider).deleteServer(selected.id);
+    await _forgetRemovedServerHostKeys(selected);
     await _loadFromDatabase();
     if (state.error == null) {
       // coverage-gate: server_count_bucket_remove
@@ -119,6 +121,27 @@ class ServerCatalogNotifier extends Notifier<ServerCatalogState> {
       // end coverage-gate
     }
     return selected.name;
+  }
+
+  /// Drops the removed server's saved host identity. Best-effort: the
+  /// deletion stands even if the engine is unreachable, and a leftover
+  /// entry only forces a later explicit confirmation.
+  Future<void> _forgetRemovedServerHostKeys(Server server) async {
+    // coverage-gate: server_forget_host_keys_on_remove
+    try {
+      await ref
+          .read(sshServiceProvider)
+          .refreshServerHostKey(
+            host: server.host,
+            port: server.port,
+            username: server.sshUser,
+          );
+    } on Object catch (error) {
+      if (kDebugMode) {
+        debugPrint('Host identity kept after server removal: $error');
+      }
+    }
+    // end coverage-gate
   }
 
   Future<void> updateSelectedServerServices({

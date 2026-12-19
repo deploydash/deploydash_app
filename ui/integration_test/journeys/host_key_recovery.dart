@@ -152,15 +152,14 @@ systemctl restart ssh
   await _tap(tester, const Key('server-check-button'));
   await _waitFor(
     tester,
-    find.byKey(const Key('server-accept-host-key-button')),
-    description: 'server host-key mismatch action',
-    timeout: const Duration(minutes: 2),
-  );
-  await _tap(tester, const Key('server-accept-host-key-button'));
-  await _waitFor(
-    tester,
     find.byKey(const Key('server-host-key-change-dialog')),
     description: 'server host-key mismatch dialog',
+    timeout: const Duration(minutes: 2),
+  );
+  await _tapFinder(
+    tester,
+    find.text('Technical details'),
+    description: 'open fingerprint details',
   );
   expect(find.textContaining('Saved fingerprint:'), findsOneWidget);
   expect(find.textContaining('New fingerprint:'), findsOneWidget);

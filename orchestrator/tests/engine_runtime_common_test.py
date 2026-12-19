@@ -152,5 +152,124 @@ class TestResolveKnownHostsFile(unittest.TestCase):
             self.assertEqual(legacy.read_text(encoding="utf-8"), "legacy\n")
 
 
+class TestFriendlyConnectErrorMessage(unittest.TestCase):
+    def setUp(self):
+        self.ctx = build_test_context()
+
+    def test_maps_each_connect_failure_to_its_own_message(self):
+        cases = [
+            (
+                "Authentication error (username=root)",
+                "Authentication failed. Verify the SSH username and "
+                "credentials (password/key), then try again.",
+            ),
+            (
+                "Could not resolve hostname ([Errno -2] Name or service not known)",
+                "Could not resolve hostname. Check the server host/address and DNS.",
+            ),
+            (
+                "[h] SSH error (Error reading SSH protocol banner)",
+                "The server took too long to answer SSH. If it was just "
+                "created or rebooted, wait a minute and try again.",
+            ),
+            (
+                "Could not connect ([Errno 111] Connection refused)",
+                "Could not connect to the server. Verify host/port, firewall "
+                "rules, and SSH service availability.",
+            ),
+            (
+                "No hosts remaining!",
+                "Could not establish SSH connection. Verify host, port, "
+                "username, and authentication details.",
+            ),
+            (
+                "some other failure",
+                "some other failure",
+            ),
+        ]
+        for raw_message, expected in cases:
+            with self.subTest(raw_message=raw_message):
+                self.assertEqual(
+                    engine_runtime_common._friendly_connect_error_message(
+                        self.ctx,
+                        raw_message,
+                    ),
+                    expected,
+                )
+
+    def test_maps_mismatch_without_flag_details(self):
+        message = engine_runtime_common._friendly_connect_error_message(
+            self.ctx,
+            "SSH host key error (Host key for 1.2.3.4 does not match.)",
+        )
+        self.assertIn("looks different", message)
+
+
+class TestRefreshKnownHostEntry(unittest.TestCase):
+    def test_returns_false_without_file_or_host(self):
+        self.assertFalse(
+            engine_runtime_common._refresh_known_host_entry("h", 22, None),
+        )
+        self.assertFalse(
+            engine_runtime_common._refresh_known_host_entry(
+                None,
+                22,
+                "/tmp/known_hosts",
+            ),
+        )
+        self.assertFalse(
+            engine_runtime_common._refresh_known_host_entry(
+                "   ",
+                22,
+                "/tmp/known_hosts",
+            ),
+        )
+
+    def test_removes_bare_entry_when_port_is_none(self):
+        with mock.patch(
+            "orchestrator.engine_runtime_common.subprocess.run",
+        ) as run_mock:
+            result = engine_runtime_common._refresh_known_host_entry(
+                "example.com",
+                None,
+                "/tmp/known_hosts",
+            )
+
+        self.assertTrue(result)
+        self.assertEqual(
+            [call.args[0][2] for call in run_mock.call_args_list],
+            ["example.com"],
+        )
+
+    def test_removes_every_port_spelling_including_bracketed(self):
+        with mock.patch(
+            "orchestrator.engine_runtime_common.subprocess.run",
+        ) as run_mock:
+            result = engine_runtime_common._refresh_known_host_entry(
+                "example.com",
+                2222,
+                "/tmp/known_hosts",
+            )
+
+        self.assertTrue(result)
+        self.assertEqual(
+            [call.args[0][2] for call in run_mock.call_args_list],
+            ["example.com", "example.com:2222", "[example.com]:2222"],
+        )
+
+    def test_returns_false_when_keygen_is_unavailable(self):
+        with mock.patch(
+            "orchestrator.engine_runtime_common.subprocess.run",
+        ) as run_mock:
+            run_mock.side_effect = FileNotFoundError("ssh-keygen")
+            result = engine_runtime_common._refresh_known_host_entry(
+                "example.com",
+                2222,
+                "/tmp/known_hosts",
+            )
+
+        self.assertFalse(result)
+
+
 if __name__ == "__main__":
     unittest.main()

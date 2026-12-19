@@ -411,7 +411,6 @@ void main() {
       importSshKeyFile: (_) async => const ImportedSshKeyFile(
         fileName: 'new-key',
         privateKey: 'NEW PRIVATE KEY',
-        publicKey: 'ssh-ed25519 NEW',
       ),
     );
     await tester.tap(find.widgetWithText(Tab, 'Settings'));
@@ -447,7 +446,7 @@ void main() {
       findsOneWidget,
     );
     expect(catalogNotifier.importedPrivateKey, 'NEW PRIVATE KEY');
-    expect(catalogNotifier.importedPublicKey, 'ssh-ed25519 NEW');
+    expect(catalogNotifier.importedPublicKey, isNull);
 
     await tester.tap(find.widgetWithText(FilledButton, 'OK'));
     await tester.pumpAndSettle();

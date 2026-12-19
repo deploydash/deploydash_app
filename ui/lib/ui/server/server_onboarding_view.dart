@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -151,7 +150,6 @@ class _ServerOnboardingViewState extends ConsumerState<ServerOnboardingView> {
 
   ServerAuthMethod _authMethod = ServerAuthMethod.password;
   String? _importedPrivateKey;
-  String? _importedPublicKey;
   _OnboardingStep _step = _OnboardingStep.intro;
   bool _isSaving = false;
 
@@ -329,9 +327,6 @@ class _ServerOnboardingViewState extends ConsumerState<ServerOnboardingView> {
       privateKey: _authMethod == ServerAuthMethod.sshKey
           ? _importedPrivateKey
           : null,
-      publicKey: _authMethod == ServerAuthMethod.sshKey
-          ? _importedPublicKey
-          : null,
     );
   }
 
@@ -374,11 +369,13 @@ class _ServerOnboardingViewState extends ConsumerState<ServerOnboardingView> {
       builder: (context) {
         return AppDialogScaffold(
           key: const Key('server-host-key-change-dialog'),
-          title: 'Confirm this server change',
+          title: 'This server looks different',
           description:
-              'Deploy Dash sees a different identity for $host:$port than it '
-              'saw before. This is normal after rebuilding a server. '
-              'Continue only if you expected this change.',
+              'Deploy Dash saved a different identity for $host:$port the '
+              'last time it connected. This is expected if you just rebuilt '
+              'or reinstalled the server, so accept the new identity to '
+              'continue. If you did not change this server, cancel instead: '
+              'the connection may not be safe.',
           actions: [
             TextButton(
               key: const Key('server-host-key-change-cancel-button'),
@@ -388,22 +385,24 @@ class _ServerOnboardingViewState extends ConsumerState<ServerOnboardingView> {
             FilledButton(
               key: const Key('server-host-key-change-confirm-button'),
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Continue'),
+              child: const Text('Accept new key'),
             ),
           ],
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SelectableText('Saved fingerprint: $oldFingerprint'),
-              const SizedBox(height: 8),
-              SelectableText('New fingerprint: $newFingerprint'),
-              if (oldFingerprint == hostKeyFingerprintUnavailable ||
-                  newFingerprint == hostKeyFingerprintUnavailable) ...[
-                const SizedBox(height: 12),
-                SelectableText(hostKeyUnavailableFingerprintGuidance()),
+          child: AppTechnicalDetails(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SelectableText('Saved fingerprint: $oldFingerprint'),
+                const SizedBox(height: 8),
+                SelectableText('New fingerprint: $newFingerprint'),
+                if (oldFingerprint == hostKeyFingerprintUnavailable ||
+                    newFingerprint == hostKeyFingerprintUnavailable) ...[
+                  const SizedBox(height: 12),
+                  SelectableText(hostKeyUnavailableFingerprintGuidance()),
+                ],
               ],
-            ],
+            ),
           ),
         );
       },
@@ -411,7 +410,7 @@ class _ServerOnboardingViewState extends ConsumerState<ServerOnboardingView> {
     return confirmed == true;
   }
 
-  Future<void> _runConnectionCheck() async {
+  Future<void> _runConnectionCheck({bool autoPromptHostKey = true}) async {
     final draft = _validatedDraftForConnection();
     if (draft == null) {
       return;
@@ -447,6 +446,18 @@ class _ServerOnboardingViewState extends ConsumerState<ServerOnboardingView> {
         _isChecking = false;
         _step = _OnboardingStep.confirmation;
       });
+      return;
+    }
+
+    if (autoPromptHostKey && hasHostKeyMismatch(state)) {
+      // A changed host key is a question, not a failure: stop the spinner
+      // first (the wait from here is on the user, not the network), then
+      // ask immediately instead of parking on an error behind a Review
+      // button.
+      setState(() {
+        _isChecking = false;
+      });
+      await _acceptNewHostKeyAndRetry();
       return;
     }
 
@@ -491,7 +502,10 @@ class _ServerOnboardingViewState extends ConsumerState<ServerOnboardingView> {
       return;
     }
 
-    await _runConnectionCheck();
+    // Never auto-prompt from the post-refresh recheck: if the mismatch is
+    // still there, fall through to the error with its Review button instead
+    // of re-opening the dialog in a loop.
+    await _runConnectionCheck(autoPromptHostKey: false);
   }
 
   Future<void> _saveServer() async {
@@ -831,24 +845,11 @@ class _ServerOnboardingViewState extends ConsumerState<ServerOnboardingView> {
       } on FormatException {
         // Empty private key: today's soft-null path (D-69) — the shared
         // reader throws for empty, but this view nulls instead of erroring.
-        // The sibling .pub is still picked up below, exactly as when the
-        // private read empty.
         imported = null;
-      }
-      String? publicKey = imported?.publicKey;
-      if (imported == null) {
-        final siblingPublicKey = File('${file.path}.pub');
-        if (await siblingPublicKey.exists()) {
-          final trimmed = (await siblingPublicKey.readAsString()).trim();
-          if (trimmed.isNotEmpty) {
-            publicKey = trimmed;
-          }
-        }
       }
       setState(() {
         _fields.keyPath.text = imported?.fileName ?? path.basename(file.path);
         _importedPrivateKey = imported?.privateKey;
-        _importedPublicKey = publicKey;
         _localError = null;
       });
     } catch (error) {

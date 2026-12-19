@@ -61,3 +61,22 @@ def normalize_host(value: object) -> str | None:
     if address is not None:
         return str(address)
     return candidate
+
+
+def known_host_entry_forms(host: object, port: int | str | None) -> list[str]:
+    """Every known_hosts spelling ssh-keygen must try for ``host``/``port``.
+
+    OpenSSH stores default-port entries bare (``example.com``) but
+    non-default-port entries bracketed (``[example.com]:2222``), and
+    ssh-keygen only matches the exact spelling it is given, so callers
+    pass every form and let each lookup or removal try them in turn.
+    """
+    normalized = normalize_host(host)
+    if normalized is None:
+        return []
+    forms = [normalized]
+    if port is None:
+        return forms
+    forms.append(f"{normalized}:{int(port)}")
+    forms.append(f"[{normalized}]:{int(port)}")
+    return forms
