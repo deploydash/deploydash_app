@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import engine
+from orchestrator.postgres_runtime_parts import backup_operations as _backup_operations
 from tests.postgres_workflow_test import _FakeOutput, _FakeSession
 
 
@@ -54,6 +55,8 @@ class _QueryRouter:
         self.statements.append(sql_text)
         for marker, output in self.routes:
             if marker in sql_text:
+                if isinstance(output, tuple):
+                    return output
                 return True, output
         raise AssertionError(f"unexpected SQL: {sql_text[:120]}")
 
@@ -67,7 +70,16 @@ def _registry_output(slugs):
 
 
 class TestRestoreReconcile(unittest.TestCase):
-    def _run(self, router, settings, *, dry_run=False, drop_calls=None):
+    def _run(
+        self,
+        router,
+        settings,
+        *,
+        dry_run=False,
+        drop_calls=None,
+        drop_fails=False,
+        ensure_error=None,
+    ):
         session = _FakeSession(object())
         routes = [
             ("CREATE SCHEMA", _FakeOutput(stdout_lines=[])),
@@ -76,6 +88,7 @@ class TestRestoreReconcile(unittest.TestCase):
             *router.routes,
         ]
         router.routes[:] = routes
+        real_ensure = _backup_operations._ensure_postgres_project_registry
         with (
             patch("engine._open_runtime_session") as mock_open,
             patch(
@@ -89,14 +102,24 @@ class TestRestoreReconcile(unittest.TestCase):
                 "orchestrator.postgres_runtime_parts.backup_operations"
                 "._postgres_force_drop_database"
             ) as mock_drop,
+            patch(
+                "orchestrator.postgres_runtime_parts.backup_operations"
+                "._ensure_postgres_project_registry"
+            ) as mock_ensure,
         ):
             mock_open.return_value = {"ok": True, "session": session}
             mock_query.side_effect = router
             mock_registry_query.side_effect = router
+            if ensure_error is not None:
+                mock_ensure.return_value = ensure_error
+            else:
+                mock_ensure.side_effect = real_ensure
             if drop_calls is not None:
 
                 def _drop(*args, **kwargs):
                     drop_calls.append((args, kwargs))
+                    if drop_fails:
+                        return False, _FakeOutput(stderr_lines=["drop failed"])
                     return True, _FakeOutput(stdout_lines=[])
 
                 mock_drop.side_effect = _drop
@@ -340,6 +363,139 @@ class TestRestoreReconcile(unittest.TestCase):
 
         self.assertEqual(result["status"], "error")
         self.assertEqual(result["code"], "ENGINE_VALIDATION_ERROR")
+
+    def test_blank_database_name_is_rejected_by_the_handler(self):
+        router = _QueryRouter([])
+
+        result = self._run(router, _settings(database_name="   "))
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["code"], "ENGINE_VALIDATION_ERROR")
+        self.assertEqual(result["msg"], "settings.database_name is required.")
+
+    def test_registry_failure_is_returned_verbatim(self):
+        router = _QueryRouter([])
+        registry_error = {
+            "status": "error",
+            "code": "ENGINE_RUNTIME_ERROR",
+            "msg": "registry unavailable",
+        }
+
+        result = self._run(router, _settings(), ensure_error=registry_error)
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["msg"], "registry unavailable")
+
+    def test_existence_check_failure_reports_runtime_error(self):
+        router = _QueryRouter(
+            [("FROM pg_database", (False, _FakeOutput(stderr_lines=["boom"])))],
+        )
+
+        result = self._run(router, _settings())
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["code"], "ENGINE_RUNTIME_ERROR")
+        self.assertEqual(
+            result["msg"],
+            "Could not inspect the restore target database.",
+        )
+
+    def test_ownership_check_failure_reports_runtime_error(self):
+        router = _QueryRouter(
+            [
+                ("FROM pg_database", _exists_output(True)),
+                (
+                    "FROM deploydash.managed_databases",
+                    (False, _FakeOutput(stderr_lines=["boom"])),
+                ),
+            ]
+        )
+
+        result = self._run(router, _settings())
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["code"], "ENGINE_RUNTIME_ERROR")
+        self.assertEqual(
+            result["msg"],
+            "Could not inspect restore target ownership.",
+        )
+
+    def test_adopt_failure_reports_runtime_error(self):
+        router = _QueryRouter(
+            [
+                ("FROM pg_database", _exists_output(True)),
+                (
+                    "SELECT project_slug FROM deploydash.managed_databases",
+                    _registry_output([]),
+                ),
+                (
+                    "INSERT INTO deploydash.managed_databases",
+                    (False, _FakeOutput(stderr_lines=["boom"])),
+                ),
+            ]
+        )
+
+        result = self._run(router, _settings(reconcile_action="adopt"))
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["code"], "ENGINE_RUNTIME_ERROR")
+        self.assertEqual(
+            result["msg"],
+            "Could not register the orphaned database.",
+        )
+
+    def test_drop_failure_reports_runtime_error(self):
+        router = _QueryRouter(
+            [
+                ("FROM pg_database", _exists_output(True)),
+                (
+                    "SELECT project_slug FROM deploydash.managed_databases",
+                    _registry_output([]),
+                ),
+            ]
+        )
+
+        result = self._run(
+            router,
+            _settings(reconcile_action="drop"),
+            drop_calls=[],
+            drop_fails=True,
+        )
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["code"], "ENGINE_RUNTIME_ERROR")
+        self.assertEqual(
+            result["msg"],
+            "Could not drop the orphaned database.",
+        )
+
+    def test_unregister_failure_reports_runtime_error(self):
+        router = _QueryRouter(
+            [
+                ("FROM pg_database", _exists_output(True)),
+                (
+                    "SELECT project_slug FROM deploydash.managed_databases",
+                    _registry_output([]),
+                ),
+                (
+                    "DELETE FROM deploydash.managed_databases",
+                    (False, _FakeOutput(stderr_lines=["boom"])),
+                ),
+            ]
+        )
+
+        result = self._run(
+            router,
+            _settings(reconcile_action="drop"),
+            drop_calls=[],
+        )
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["code"], "ENGINE_RUNTIME_ERROR")
+        self.assertEqual(
+            result["msg"],
+            "Could not unregister the dropped database.",
+        )
 
 
 if __name__ == "__main__":

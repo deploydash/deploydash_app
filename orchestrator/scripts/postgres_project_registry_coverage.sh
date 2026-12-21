@@ -21,6 +21,7 @@ TEST_MODULES=(
   tests.postgres_project_ops_test
   tests.postgres_service_storage_test
   tests.postgres_backup_helpers_test
+  tests.postgres_restore_reconcile_test
 )
 
 INCLUDE_FILES=(

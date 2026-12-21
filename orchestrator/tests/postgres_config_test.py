@@ -206,6 +206,21 @@ class TestPostgresConfig(unittest.TestCase):
                 {"settings": {"backup_schedule_mode": "hourly"}},
             )
 
+    def test_rejects_invalid_reconcile_action(self):
+        with self.assertRaisesRegex(
+            PostgresConfigValidationError,
+            r"settings\.reconcile_action must be one of: inspect, adopt, drop\.",
+        ):
+            parse_postgres_service_config(
+                {"settings": {"reconcile_action": "destroy"}},
+            )
+
+        for action in ("inspect", "adopt", "drop"):
+            config = parse_postgres_service_config(
+                {"settings": {"reconcile_action": action}},
+            )
+            self.assertEqual(config.reconcile_action, action)
+
     def test_rejects_invalid_extension_payloads(self):
         with self.assertRaises(PostgresConfigValidationError):
             parse_postgres_service_config(
