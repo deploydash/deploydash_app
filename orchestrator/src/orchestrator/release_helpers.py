@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import struct
+import subprocess
 import xml.etree.ElementTree as ET
 from codecs import BOM_UTF16_BE, BOM_UTF16_LE
 from pathlib import Path
@@ -104,6 +105,84 @@ def flutter_pubspec_build_metadata(app_dir: Path) -> tuple[str, str]:
     return matches[0]
 
 
+def _release_tag_version(tag_name: str) -> str | None:
+    """Return the X.Y.Z version for a release tag, or None.
+
+    Single owner of "what counts as a release tag", shared by the CI
+    resolver (which sees the tag ref from GitHub) and local builds (which
+    see the tag at HEAD). Both spellings the pipeline ever produced --
+    ``vX.Y.Z`` and bare ``X.Y.Z`` -- are accepted.
+    """
+
+    tag = tag_name.strip()
+    if tag.startswith("v"):
+        tag = tag[1:]
+    if re.fullmatch(r"\d+\.\d+\.\d+", tag):
+        return tag
+    return None
+
+
+def _run_git_command(args: list[str], *, repo_dir: Path) -> str | None:
+    """Run git under repo_dir, returning stripped stdout or None."""
+
+    try:
+        result = subprocess.run(
+            ["git", *args],
+            cwd=repo_dir,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip()
+
+
+def git_tag_at_head(*, repo_dir: Path) -> str | None:
+    """Return the X.Y.Z release version when HEAD sits exactly on its tag."""
+
+    described = _run_git_command(
+        ["describe", "--tags", "--exact-match", "HEAD"],
+        repo_dir=repo_dir,
+    )
+    if described is None:
+        return None
+    return _release_tag_version(described)
+
+
+def git_commit_count(*, ref: str, repo_dir: Path) -> str | None:
+    """Return the commit count at ref, or None when git cannot answer."""
+
+    output = _run_git_command(["rev-list", "--count", ref], repo_dir=repo_dir)
+    if output is None or re.fullmatch(r"[1-9]\d*", output) is None:
+        return None
+    return output
+
+
+def default_build_metadata(app_dir: Path) -> tuple[str, str]:
+    """Return the default (build name, build number) for versioned builds.
+
+    A checkout sitting exactly on a ``vX.Y.Z`` release tag builds that
+    tag's version with the commit count at the tag; anything else falls
+    back to the pubspec dev version. A tag that cannot be counted (a
+    shallow or tagless checkout) fails closed instead of mislabeling the
+    build with the stale pubspec version.
+    """
+
+    tag_version = git_tag_at_head(repo_dir=app_dir)
+    if tag_version is None:
+        return flutter_pubspec_build_metadata(app_dir)
+    count = git_commit_count(ref="HEAD", repo_dir=app_dir)
+    if count is None:
+        raise ReleaseContractError(
+            f"Unable to determine the commit count for release {tag_version}. "
+            "Release builds need a full-history checkout with tags (fetch-depth: 0)."
+        )
+    return (tag_version, count)
+
+
 def debian_package_version(
     *,
     app_dir: Path,
@@ -118,9 +197,9 @@ def debian_package_version(
     aligned for release upgrades.
     """
 
-    pubspec_name, pubspec_number = flutter_pubspec_build_metadata(app_dir)
-    resolved_name = (build_name or "").strip() or pubspec_name
-    resolved_number = (build_number or "").strip() or pubspec_number
+    default_name, default_number = default_build_metadata(app_dir)
+    resolved_name = (build_name or "").strip() or default_name
+    resolved_number = (build_number or "").strip() or default_number
     if not re.fullmatch(r"\d+\.\d+\.\d+", resolved_name):
         raise ReleaseContractError("Debian build name must use semantic version X.Y.Z.")
     if not re.fullmatch(r"[1-9]\d*", resolved_number):
@@ -136,9 +215,9 @@ def snap_package_version(
 ) -> str:
     """Return the Snap version paired with the Flutter release metadata."""
 
-    pubspec_name, pubspec_number = flutter_pubspec_build_metadata(app_dir)
-    resolved_name = (build_name or "").strip() or pubspec_name
-    resolved_number = (build_number or "").strip() or pubspec_number
+    default_name, default_number = default_build_metadata(app_dir)
+    resolved_name = (build_name or "").strip() or default_name
+    resolved_number = (build_number or "").strip() or default_number
     if not re.fullmatch(r"\d+\.\d+\.\d+", resolved_name):
         raise ReleaseContractError("Snap build name must use semantic version X.Y.Z.")
     if not re.fullmatch(r"[1-9]\d*", resolved_number):
@@ -156,8 +235,8 @@ def windows_store_package_version(
 ) -> str:
     """Return the Store version, whose reserved revision must remain zero."""
 
-    pubspec_name, _ = flutter_pubspec_build_metadata(app_dir)
-    resolved_name = (build_name or "").strip() or pubspec_name
+    default_name, _ = default_build_metadata(app_dir)
+    resolved_name = (build_name or "").strip() or default_name
     if not re.fullmatch(r"\d+\.\d+\.\d+", resolved_name):
         raise ReleaseContractError("Windows Store build name must use semantic version X.Y.Z.")
     components = [int(value) for value in resolved_name.split(".")]
@@ -750,19 +829,46 @@ def resolve_build_metadata(
     github_run_number: str | None,
     github_ref_type: str | None,
     github_ref_name: str | None,
+    repo_dir: Path | None = None,
 ) -> dict[str, str]:
+    """Resolve CI build metadata, unifying versions around the release tag.
+
+    Precedence for the build number: explicit input, then the commit count
+    at the release tag (tag builds fail closed without a countable
+    checkout), then the commit count at HEAD for non-tag builds, with the
+    workflow run number as a last resort when git cannot answer.
+    """
+
     build_name = (input_build_name or "").strip()
     build_number = (input_build_number or "").strip()
 
-    if not build_number:
-        build_number = (github_run_number or "").strip()
+    tag_ref = ""
+    if (github_ref_type or "").strip() == "tag":
+        tag_ref = (github_ref_name or "").strip()
+    tag_version = _release_tag_version(tag_ref) if tag_ref else None
+    if not build_name and tag_version is not None:
+        build_name = tag_version
 
-    if not build_name and (github_ref_type or "").strip() == "tag":
-        tag_name = (github_ref_name or "").strip()
-        if tag_name.startswith("v"):
-            tag_name = tag_name[1:]
-        if re.fullmatch(r"\d+\.\d+\.\d+", tag_name):
-            build_name = tag_name
+    if not build_number:
+        if tag_version is not None:
+            if repo_dir is None:
+                raise ReleaseContractError(
+                    "Release tag builds require a repository checkout to derive the build number."
+                )
+            count = git_commit_count(ref=tag_ref, repo_dir=repo_dir)
+            if count is None:
+                raise ReleaseContractError(
+                    f"Unable to determine the commit count for release tag {tag_ref}. "
+                    "Release builds need a full-history checkout with tags "
+                    "(fetch-depth: 0)."
+                )
+            build_number = count
+        elif repo_dir is not None:
+            build_number = (
+                git_commit_count(ref="HEAD", repo_dir=repo_dir) or (github_run_number or "").strip()
+            )
+        else:
+            build_number = (github_run_number or "").strip()
 
     result: dict[str, str] = {}
     if build_name:
@@ -784,9 +890,16 @@ def flutter_build_args(
     dart_defines_file: str | None,
     build_name: str | None,
     build_number: str | None,
-    default_to_pubspec: bool = False,
+    default_to_repo_version: bool = False,
     require_github_oauth: bool = False,
 ) -> list[str]:
+    """Resolve flutter build/version args, defaulting to the repo version.
+
+    With default_to_repo_version, a missing name/number resolves from the
+    release tag at HEAD (commit count as number), else the pubspec dev
+    version.
+    """
+
     args: list[str] = []
     resolved_dart_defines = resolve_dart_defines_arg(
         app_dir=app_dir,
@@ -804,10 +917,10 @@ def flutter_build_args(
 
     resolved_build_name = (build_name or "").strip()
     resolved_build_number = (build_number or "").strip()
-    if default_to_pubspec and (not resolved_build_name or not resolved_build_number):
-        pubspec_build_name, pubspec_build_number = flutter_pubspec_build_metadata(app_dir)
-        resolved_build_name = resolved_build_name or pubspec_build_name
-        resolved_build_number = resolved_build_number or pubspec_build_number
+    if default_to_repo_version and (not resolved_build_name or not resolved_build_number):
+        default_build_name, default_build_number = default_build_metadata(app_dir)
+        resolved_build_name = resolved_build_name or default_build_name
+        resolved_build_number = resolved_build_number or default_build_number
 
     if resolved_build_name:
         args.append(f"--build-name={resolved_build_name}")

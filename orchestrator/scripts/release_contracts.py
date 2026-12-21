@@ -52,7 +52,7 @@ def _build_parser() -> argparse.ArgumentParser:
     flutter_parser.add_argument("--dart-defines-file", default="")
     flutter_parser.add_argument("--build-name", default="")
     flutter_parser.add_argument("--build-number", default="")
-    flutter_parser.add_argument("--default-to-pubspec", action="store_true")
+    flutter_parser.add_argument("--default-to-repo-version", action="store_true")
     flutter_parser.add_argument("--require-github-oauth", action="store_true")
 
     debian_version_parser = subparsers.add_parser("debian-package-version")
@@ -192,7 +192,7 @@ def main() -> None:
                 dart_defines_file=args.dart_defines_file,
                 build_name=args.build_name,
                 build_number=args.build_number,
-                default_to_pubspec=args.default_to_pubspec,
+                default_to_repo_version=args.default_to_repo_version,
                 require_github_oauth=args.require_github_oauth,
             )
             for value in values:

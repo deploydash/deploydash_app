@@ -49,7 +49,7 @@ done < <(
     --dart-defines-file "${DART_DEFINES_FILE}" \
     --build-name "${BUILD_NAME}" \
     --build-number "${BUILD_NUMBER}" \
-    --default-to-pubspec
+    --default-to-repo-version
 )
 FLUTTER_BUILD_ARGS+=(
   --dart-define=DEPLOYDASH_DISTRIBUTION=mac_app_store

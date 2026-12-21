@@ -16,29 +16,77 @@ class ReleaseAssetContractTest(unittest.TestCase):
     """Keeps website download suffixes synchronized with release outputs."""
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "requires POSIX Bash")
-    def test_release_builds_advance_past_the_published_sparkle_build(self):
+    def test_release_build_number_is_commit_count_at_tag(self):
         root = Path(__file__).resolve().parents[2]
         workflow = (root / ".github/workflows/release.yml").read_text()
         step = workflow.split("id: resolve\n", 1)[1].split("\n      - name:", 1)[0]
         script = textwrap.dedent(step.split("run: |\n", 1)[1])
         with tempfile.TemporaryDirectory() as temp:
-            for run, expected in (("8", "100008"), ("9", "100009")):
+            repo = Path(temp) / "repo"
+            repo.mkdir()
+            git_env = os.environ.copy()
+            git_env["GIT_CONFIG_GLOBAL"] = os.devnull
+            git_env["GIT_CONFIG_SYSTEM"] = os.devnull
+
+            def git(*args):
+                subprocess.run(
+                    [
+                        "git",
+                        "-c",
+                        "user.email=release-test@example.com",
+                        "-c",
+                        "user.name=Release Test",
+                        *args,
+                    ],
+                    cwd=repo,
+                    check=True,
+                    capture_output=True,
+                    env=git_env,
+                )
+
+            git("init", "-q")
+            # Mirror the helper layout so the workflow step runs the real code.
+            scripts = repo / "orchestrator" / "scripts"
+            scripts.mkdir(parents=True)
+            shutil.copy(
+                root / "orchestrator/scripts/resolve_build_metadata.py",
+                scripts / "resolve_build_metadata.py",
+            )
+            shutil.copytree(
+                root / "orchestrator/src/orchestrator",
+                repo / "orchestrator/src/orchestrator",
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
+            for index in range(3):
+                (repo / f"file{index}.txt").write_text(f"{index}\n", encoding="utf-8")
+                git("add", ".")
+                git("commit", "-q", "-m", f"commit {index}")
+            git("tag", "v1.2.0")
+
+            for run in ("8", "9"):
                 with self.subTest(run=run):
-                    output = Path(temp) / run
+                    output = Path(temp) / f"github-output-{run}"
                     result = subprocess.run(
                         ["bash", "-e", "-c", script],
+                        cwd=repo,
                         env={
                             "EVENT_NAME": "push",
+                            "GITHUB_REF_TYPE": "tag",
                             "GITHUB_REF_NAME": "v1.2.0",
                             "GITHUB_RUN_NUMBER": run,
                             "GITHUB_OUTPUT": str(output),
+                            "GITHUB_WORKSPACE": str(repo),
+                            "GIT_CONFIG_GLOBAL": os.devnull,
+                            "GIT_CONFIG_SYSTEM": os.devnull,
+                            "PATH": os.environ.get("PATH", ""),
                         },
                         capture_output=True,
                         text=True,
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn("build_name=1.2.0", output.read_text().splitlines())
-                    self.assertIn(f"build_number={expected}", output.read_text().splitlines())
+                    lines = output.read_text().splitlines()
+                    self.assertIn("build_name=1.2.0", lines)
+                    self.assertIn("build_number=3", lines)
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "requires POSIX Bash")
     def test_ci_dart_defines_require_both_github_oauth_inputs(self):

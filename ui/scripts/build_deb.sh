@@ -216,7 +216,7 @@ if [[ "${SKIP_BUILD}" -eq 0 ]]; then
         --dart-defines-file "${DART_DEFINES_FILE}" \
         --build-name "${BUILD_NAME}" \
         --build-number "${BUILD_NUMBER}" \
-        --default-to-pubspec \
+        --default-to-repo-version \
         --require-github-oauth
     )"
     mapfile -t RESOLVED_BUILD_ARGS <<< "${RESOLVED_BUILD_ARGS_OUTPUT}"

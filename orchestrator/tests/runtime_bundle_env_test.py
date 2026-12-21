@@ -12,9 +12,10 @@ def _versioned_roots(temp_dir):
     backend_root = Path(temp_dir) / "orchestrator"
     repo_root = Path(temp_dir)
     backend_root.mkdir()
-    version_file = repo_root / "ui" / "orchestrator.version"
-    version_file.parent.mkdir()
-    version_file.write_text("0.0.7\n", encoding="utf-8")
+    (backend_root / "pyproject.toml").write_text(
+        '[project]\nname = "orchestrator"\nversion = "0.0.7"\n',
+        encoding="utf-8",
+    )
     return backend_root, repo_root
 
 
@@ -209,9 +210,12 @@ class TestBundleEnvFallbackMatrices(unittest.TestCase):
                 },
                 clear=True,
             ):
-                resolved = runtime_bundle._resolve_pinned_version_file(backend_root, repo_root)
+                resolved = runtime_bundle._resolve_backend_version(
+                    backend_root=backend_root,
+                    repo_root=repo_root,
+                )
 
-        self.assertEqual(resolved, version_file)
+        self.assertEqual(resolved, "0.0.7")
 
 
 if __name__ == "__main__":

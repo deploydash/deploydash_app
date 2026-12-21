@@ -65,10 +65,8 @@ through the `orchestrator` CLI.
   including immutable Windows Store identity, `X.Y.Z.0` versioning, Appx
   manifest validation, and hashed Partner Center handoff metadata
 - `scripts/resolve_build_metadata.py`: shared CI build metadata resolver used by
-  GitHub Actions release workflows
-- `scripts/pin_orchestrator_version.sh`: update the backend package pin
-  (`DEPLOYDASH_BACKEND_VERSION_FILE` can redirect the pin file when the
-  desktop and backend repos are split)
+  GitHub Actions release workflows; derives the build number from the commit
+  count at the release tag
 - `scripts/export_subtree_to_remote.sh`: export subtree history to a separate
   backend repository
 

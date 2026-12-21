@@ -12,6 +12,10 @@ TARGET_TESTS=(
   tests.runtime_bundle_test
   tests.release_helpers_test
   tests.windows_store_release_test
+  tests.release_tag_version_test
+  tests.runtime_bundle_version_test
+  tests.debian_packaging_test
+  tests.release_asset_contract_test
 )
 
 INCLUDE_FILES=(

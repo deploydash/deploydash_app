@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 _RUNTIME_TEST_DIRECTORY_NAMES = frozenset({"test", "testing", "tests"})
@@ -168,7 +170,7 @@ def _env_first(*names: str, default: str = "") -> str:
 
     Membership-based (first present wins even when empty), matching the
     nested environ.get(X, environ.get(Y, default)) shape it replaces --
-    NOT truthiness-based like the or-chain at _resolve_pinned_version_file.
+    NOT truthiness-based like the or-chain at _resolve_backend_version.
     """
     for name in names:
         if name in os.environ:
@@ -176,16 +178,35 @@ def _env_first(*names: str, default: str = "") -> str:
     return default
 
 
+_BACKEND_VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z]+)*$")
+
+
+def _validate_backend_version(value: str, *, label: str) -> str:
+    version = value.strip()
+    if not version or _BACKEND_VERSION_PATTERN.match(version) is None:
+        raise SystemExit(f"Invalid backend package version in {label}: {version!r}")
+    return version
+
+
+def _read_pyproject_version(pyproject_path: Path) -> str:
+    try:
+        with pyproject_path.open("rb") as handle:
+            document = tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise SystemExit(f"Unable to read backend package version: {pyproject_path}") from exc
+    project = document.get("project")
+    version = project.get("version") if isinstance(project, dict) else None
+    if not isinstance(version, str) or not version.strip():
+        raise SystemExit(f"Backend package has no [project] version: {pyproject_path}")
+    return version
+
+
 def _install_from_published_version(
     backend_root: Path,
     repo_root: Path,
     venv_python: Path,
 ) -> bool:
-    pinned_version_file = _resolve_pinned_version_file(backend_root, repo_root)
-
-    pinned_version = pinned_version_file.read_text(encoding="utf-8").strip()
-    if not pinned_version:
-        raise SystemExit(f"Pinned version file is empty: {pinned_version_file}")
+    backend_version = _resolve_backend_version(backend_root=backend_root, repo_root=repo_root)
 
     command = [
         "uv",
@@ -213,12 +234,19 @@ def _install_from_published_version(
     if pip_extra_index_url:
         command.extend(["--extra-index-url", pip_extra_index_url])
 
-    command.append(f"orchestrator=={pinned_version}")
+    command.append(f"orchestrator=={backend_version}")
     result = subprocess.run(command, cwd=backend_root)
     return result.returncode == 0
 
 
-def _resolve_pinned_version_file(backend_root: Path, repo_root: Path) -> Path:
+def _resolve_backend_version(*, backend_root: Path, repo_root: Path) -> str:
+    """Return the backend version the published install must use.
+
+    An explicit version-file override wins (split checkouts, QA matrices);
+    otherwise the version is derived from the backend pyproject at this
+    commit, so no hand-maintained pin file can drift.
+    """
+
     env_version_file = (
         os.environ.get("DEPLOYDASH_ORCHESTRATOR_VERSION_FILE")
         or os.environ.get("DEPLOYDASH_BACKEND_VERSION_FILE")
@@ -229,23 +257,17 @@ def _resolve_pinned_version_file(backend_root: Path, repo_root: Path) -> Path:
         candidate = Path(env_version_file)
         if not candidate.is_absolute():
             candidate = repo_root / candidate
-        if not candidate.exists():
-            raise SystemExit(f"Pinned version file not found: {candidate}")
-        return candidate
-
-    for candidate in (
-        backend_root / "orchestrator.version",
-        repo_root / "ui" / "orchestrator.version",
-        repo_root / "orchestrator.version",
-    ):
-        if candidate.exists():
-            return candidate
-
-    raise SystemExit(
-        "Pinned version file not found. Looked for: "
-        f"{backend_root / 'orchestrator.version'}, "
-        f"{repo_root / 'ui' / 'orchestrator.version'}, "
-        f"{repo_root / 'orchestrator.version'}"
+        if not candidate.is_file():
+            raise SystemExit(f"Backend version file not found: {candidate}")
+        try:
+            content = candidate.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise SystemExit(f"Unable to read backend version file: {candidate}") from exc
+        return _validate_backend_version(content, label=str(candidate))
+    pyproject_path = backend_root / "pyproject.toml"
+    return _validate_backend_version(
+        _read_pyproject_version(pyproject_path),
+        label=str(pyproject_path),
     )
 
 

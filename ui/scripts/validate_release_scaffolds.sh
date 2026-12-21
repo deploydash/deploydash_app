@@ -128,7 +128,7 @@ for marker, diagnostic_name in (
         raise SystemExit(f"The {diagnostic_name} phase must keep its diagnostic name.")
 PY
 grep -q 'APPLE_TEAM_ID:-CAZ3ADRS95' "${APP_DIR}/scripts/build_macos_app_store.sh"
-grep -q -- '--default-to-pubspec' "${APP_DIR}/scripts/build_macos_app_store.sh"
+grep -q -- '--default-to-repo-version' "${APP_DIR}/scripts/build_macos_app_store.sh"
 grep -q 'select-macos-signing-identity' "${APP_DIR}/scripts/build_macos_dmg.sh"
 grep -q 'does not have an Apple Team ID' "${APP_DIR}/scripts/verify_macos_hardened_runtime.sh"
 grep -q \

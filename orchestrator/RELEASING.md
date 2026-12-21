@@ -154,7 +154,9 @@ publishing.
 
 ## 3) Cut Backend Package Release
 
-1. Update version in `pyproject.toml`.
+1. Update version in `pyproject.toml` — the single source of the backend
+   version. There is no separate pin file to update: desktop builds derive
+   the published-install version from this same file.
 2. Append release notes in `CHANGELOG.md`.
 3. Build the wheel:
    ```bash
@@ -164,16 +166,9 @@ publishing.
 4. Publish the wheel to the internal index using your organization's standard
    artifact publishing flow.
 
-## 4) Update Desktop App Pinned Version
+## 4) Rebuild The Desktop Bundled Runtime
 
-1. Set the new version pin:
-   ```bash
-   cd orchestrator
-   ./scripts/pin_orchestrator_version.sh <new-version>
-   ```
-   If the backend and desktop repos are split, set
-   `DEPLOYDASH_BACKEND_VERSION_FILE` to the pin file in the current checkout.
-2. Build the current checkout as a wheel and populate the desktop bundled
+1. Build the current checkout as a wheel and populate the desktop bundled
    runtime:
    ```bash
    ./scripts/prepare_desktop_runtime_bundle.sh
@@ -182,13 +177,16 @@ publishing.
    missing or invalid console streams and completes a background echo task.
    Packaged Profile/Release processes also fail closed when the native runner
    or Python worker cannot verify required process hardening.
-3. To validate an explicitly published package instead of the current
+2. To validate an explicitly published package instead of the current
    checkout:
    ```bash
    ORCHESTRATOR_PACKAGE_SOURCE=published \
    ORCHESTRATOR_ALLOW_LOCAL_FALLBACK=0 \
    ./scripts/prepare_desktop_runtime_bundle.sh
    ```
+   The published install uses the `pyproject.toml` version at this commit.
+   To validate against a different published version (QA matrices), point
+   `DEPLOYDASH_BACKEND_VERSION_FILE` at a file containing that version.
 
 The desktop packaging workflows and scripts now share the release contract
 helpers in `src/orchestrator/release_helpers.py` through:

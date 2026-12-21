@@ -55,7 +55,7 @@ if [[ "${SKIP_BUILD}" -eq 0 ]]; then
         --dart-defines-file "${DEPLOYDASH_DART_DEFINES_FILE:-config/dart-defines.local.json}" \
         --build-name "${DEPLOYDASH_BUILD_NAME:-}" \
         --build-number "${DEPLOYDASH_BUILD_NUMBER:-}" \
-        --default-to-pubspec
+        --default-to-repo-version
     )
     flutter build linux --release \
       "${RELEASE_ARGS[@]}" \

@@ -3,8 +3,9 @@ name: Release
 # Tag-ground-truth release pipeline.
 #
 # 1. Maintainer pushes a tag `vX.Y.Z`. The tag is the single source of
-#    truth for the release version. The build number is 100000 plus
-#    this workflow's run number.
+#    truth for the release version, and the build number is the commit
+#    count at the tag (resolved by the shared backend helper; the legacy
+#    run-number + 100000 offset was retired).
 # 2. `tests` runs the full Dart and Python suites. Nothing builds unless
 #    they pass.
 # 3. `builds` produces every platform artifact and attaches it to a DRAFT
@@ -69,7 +70,8 @@ jobs:
     name: Resolve release version from tag
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      contents: read
     outputs:
       build_name: ${{ steps.resolve.outputs.build_name }}
       build_number: ${{ steps.resolve.outputs.build_number }}
@@ -78,6 +80,10 @@ jobs:
       macos_only: ${{ steps.resolve.outputs.macos_only }}
       winmac_only: ${{ steps.resolve.outputs.winmac_only }}
     steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
       - name: Validate tag and resolve version
         id: resolve
         shell: bash
@@ -90,9 +96,20 @@ jobs:
             echo "Release tags must look like vX.Y.Z, got: ${tag}" >&2
             exit 1
           fi
-          echo "build_name=${tag#v}" >> "${GITHUB_OUTPUT}"
-          # The published macOS Sparkle feed already uses build 100000.
-          echo "build_number=$((100000 + GITHUB_RUN_NUMBER))" >> "${GITHUB_OUTPUT}"
+          # The build number is the commit count at the tag, resolved by the
+          # shared backend helper (single owner). It fails closed without
+          # full history, which is why this job checks out fetch-depth: 0.
+          # The helper also exports DEPLOYDASH_* to the job environment;
+          # only its stdout lines feed the outputs below.
+          metadata="$(python3 orchestrator/scripts/resolve_build_metadata.py)"
+          build_name="$(printf '%s\n' "${metadata}" | sed -n 's/^DEPLOYDASH_BUILD_NAME=//p')"
+          build_number="$(printf '%s\n' "${metadata}" | sed -n 's/^DEPLOYDASH_BUILD_NUMBER=//p')"
+          if [[ -z "${build_name}" || -z "${build_number}" ]]; then
+            echo "Version resolution produced no build metadata for ${tag}." >&2
+            exit 1
+          fi
+          echo "build_name=${build_name}" >> "${GITHUB_OUTPUT}"
+          echo "build_number=${build_number}" >> "${GITHUB_OUTPUT}"
           # Dual-line default: tag pushes run Windows + macOS end to end
           # while the Linux legs stay parked (no Linux QA gate yet).
           # Dispatch with windows_only=true to rehearse the Windows line

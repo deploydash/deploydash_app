@@ -71,7 +71,8 @@ cd orchestrator && uv run python -m unittest discover -s tests -p '*_test.py'
 ```
 
 Releases are cut from version tags (`vX.Y.Z`). The tag determines the release
-version. The build number is 100000 plus the release workflow's run number.
+version, and the build number is the commit count at the tag, so any checkout
+of the tag reproduces the release version exactly.
 A tag runs the suites, builds all platforms, stages
 a draft release, and hands it to the quality assurance test suite
 (detailed below); the draft flips to published only after QA reports

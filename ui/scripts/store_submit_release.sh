@@ -9,7 +9,9 @@
 # (`publish <package>`) creates, uploads, and commits in one step and
 # waits for commit acceptance; this script then records the submission
 # id on the draft for store_publish_watch.sh. Writes submission_id to
-# GITHUB_OUTPUT.
+# GITHUB_OUTPUT. On success it also records X.Y.Z.0 in
+# ui/packaging/windows/store-last-published-version.txt (committed to
+# main) as the next release's Store monotonicity gate.
 #
 # Fail-closed: refuses when a submission is already pending before
 # upload, when the release carries no packages, or when the submission
@@ -29,6 +31,48 @@ source "${script_dir}/lib/store_cli.sh"
 
 work_dir="$(mktemp -d)"
 trap 'rm -rf "${work_dir}"' EXIT
+
+# Record the submitted version as the new Store monotonicity gate. Nobody
+# hand-edits ui/packaging/windows/store-last-published-version.txt; this
+# script is its only writer, so pipeline and manual-retry submissions share
+# one implementation. A failed record warns instead of failing: the
+# submission already succeeded, a stale-old gate fails open (safe
+# direction), and the next submission overwrites it (self-healing).
+record_store_gate_version() {
+  local tag="$1"
+  if [[ ! "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "::warning::Refusing to record a non-release tag in the Store gate: ${tag}"
+    return 1
+  fi
+  local store_version="${tag#v}.0"
+  local repo_root
+  repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || {
+    echo "::warning::No git checkout; skipping Store gate record for ${store_version}."
+    return 1
+  }
+  local gate_file="${repo_root}/ui/packaging/windows/store-last-published-version.txt"
+  if [[ ! -f "${gate_file}" ]]; then
+    echo "::warning::Store gate file missing: ${gate_file}; skipping record."
+    return 1
+  fi
+  if [[ "$(cat "${gate_file}")" == "${store_version}" ]]; then
+    echo "Store gate already records ${store_version}; nothing to do."
+    return 0
+  fi
+  printf '%s\n' "${store_version}" >"${gate_file}" || return 1
+  (
+    cd "${repo_root}" || exit 1
+    git config user.name "deploydash-release-bot" || exit 1
+    git config user.email "releases@deploydash.com" || exit 1
+    git add "ui/packaging/windows/store-last-published-version.txt" || exit 1
+    git commit -m "chore(store): record published Windows Store ${store_version}" || exit 1
+    git push origin HEAD:main || exit 1
+  ) || {
+    echo "::warning::Could not push Store gate record for ${store_version}; update ${gate_file} manually."
+    return 1
+  }
+  echo "Store gate recorded ${store_version}."
+}
 
 echo "Checking for an already-pending submission..."
 status_output="$(msstore_capture msstore submission status "${PRODUCT_ID}" || true)"
@@ -113,6 +157,10 @@ if [[ "${is_draft}" == "true" ]]; then
   fi
   rm -f "${body_file}"
 fi
+
+# The submission succeeded; record it as the next release's Store gate.
+# A failed record warns inside the function and must not fail this script.
+record_store_gate_version "${tag}" || true
 
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "submission_id=${submission_id}" >>"${GITHUB_OUTPUT}"

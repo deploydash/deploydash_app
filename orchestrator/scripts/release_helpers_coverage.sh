@@ -17,7 +17,8 @@ uv run --with coverage coverage erase
 uv run --with coverage coverage run --branch -m unittest \
   tests.debian_packaging_test \
   tests.release_helpers_test \
-  tests.release_asset_contract_test
+  tests.release_asset_contract_test \
+  tests.release_tag_version_test
 uv run --with coverage coverage json --include="${TARGET}" -o "${REPORT_JSON}"
 
 python3 - <<'PY'

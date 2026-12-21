@@ -1053,22 +1053,6 @@ class TestReleaseHelpers(unittest.TestCase):
             ):
                 flutter_pubspec_build_metadata(app_dir)
 
-    def test_resolve_build_metadata_uses_tag_semver_and_run_number_fallback(self):
-        result = resolve_build_metadata(
-            input_build_name="",
-            input_build_number="",
-            github_run_number="6",
-            github_ref_type="tag",
-            github_ref_name="v0.0.7",
-        )
-        self.assertEqual(
-            result,
-            {
-                "DEPLOYDASH_BUILD_NAME": "0.0.7",
-                "DEPLOYDASH_BUILD_NUMBER": "6",
-            },
-        )
-
     def test_resolve_build_metadata_ignores_non_semver_tag(self):
         result = resolve_build_metadata(
             input_build_name="",
@@ -1196,7 +1180,7 @@ class TestReleaseHelpers(unittest.TestCase):
             )
             self.assertEqual(result, [])
 
-    def test_flutter_build_args_defaults_release_metadata_to_pubspec(self):
+    def test_flutter_build_args_defaults_release_metadata_to_repo_version(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             app_dir = Path(temp_dir)
             (app_dir / "pubspec.yaml").write_text(
@@ -1208,7 +1192,7 @@ class TestReleaseHelpers(unittest.TestCase):
                 dart_defines_file="",
                 build_name="",
                 build_number="",
-                default_to_pubspec=True,
+                default_to_repo_version=True,
             )
             self.assertEqual(
                 result,
@@ -1232,7 +1216,7 @@ class TestReleaseHelpers(unittest.TestCase):
                 dart_defines_file="",
                 build_name="3.0.0",
                 build_number="",
-                default_to_pubspec=True,
+                default_to_repo_version=True,
             )
             self.assertEqual(
                 result,

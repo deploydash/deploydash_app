@@ -261,7 +261,7 @@ Notes:
 
 - both commands must run on macOS
 - App Store builds default to Apple Team `CAZ3ADRS95` and use the tag
-  version (`X.Y.Z`) with the workflow run-number build (`N`); never
+  version (`X.Y.Z`) with the commit count at the tag (`N`); never
   hand-pick a build number
 - `build_macos_dmg.sh` always runs the production direct-distribution chain:
   Developer ID rebuild, DMG signing, Apple notarization, ticket stapling, and
@@ -379,6 +379,9 @@ Notes:
 - Store versions are `X.Y.Z.0`; the fourth component remains zero for Store
   certification; both archs share one version and one
   `store-last-published-version.txt` monotonicity gate
+- nobody hand-edits that gate file: `store-submit.yml` commits the newly
+  submitted version to `main` after a successful submission, so the next
+  release's gate compares against what the Store actually accepted
 - production output per arch is the unsigned versioned
   `DeployDash_<X.Y.Z.0>_{x64,arm64}.msixupload` plus its `.msix`,
   `.appxsym`, and `.build-manifest.json`; Partner Center signs the
@@ -425,10 +428,10 @@ mapping, privacy boundary, and key-rotation rules live in
 
 For every release:
 
-1. Push a `vX.Y.Z` tag. The tag determines the version. The release workflow
-   adds 100000 to its run number so builds advance beyond the legacy Sparkle
-   build. The Windows Store package uses the tag version formatted as
-   `X.Y.Z.0`.
+1. Push a `vX.Y.Z` tag. The tag determines the version and the build
+   number is the commit count at the tag, so the tag is the only input a
+   release needs. The Windows Store package uses the tag version formatted
+   as `X.Y.Z.0`.
 2. Build, sign, and verify every target artifact (CI does this; the
    Ubuntu and macOS legs each attach their arch's versioned package to
    the draft).

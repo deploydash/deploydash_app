@@ -209,36 +209,49 @@ class TestRuntimeBundle(unittest.TestCase):
                     Path("/venv/python"),
                 )
 
-    def test_install_from_published_version_requires_non_empty_pin(self):
+    def test_install_from_published_version_requires_non_empty_env_version(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             backend_root = Path(temp_dir) / "orchestrator"
             repo_root = Path(temp_dir)
             backend_root.mkdir()
-            version_file = repo_root / "ui" / "orchestrator.version"
+            version_file = repo_root / "custom" / "pinned.version"
             version_file.parent.mkdir()
             version_file.write_text("", encoding="utf-8")
 
-            with self.assertRaisesRegex(SystemExit, "Pinned version file is empty"):
+            with (
+                patch.dict(
+                    runtime_bundle.os.environ,
+                    {"DEPLOYDASH_BACKEND_VERSION_FILE": str(version_file)},
+                    clear=True,
+                ),
+                self.assertRaisesRegex(SystemExit, "Invalid backend package version"),
+            ):
                 runtime_bundle._install_from_published_version(
                     backend_root,
                     repo_root,
                     Path("/venv/python"),
                 )
 
-    def test_install_from_published_version_requires_pin_file(self):
+    def test_install_from_published_version_requires_pyproject_without_env(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             backend_root = Path(temp_dir) / "orchestrator"
             repo_root = Path(temp_dir)
             backend_root.mkdir()
 
-            with self.assertRaisesRegex(SystemExit, "Pinned version file not found"):
+            with (
+                patch.dict(runtime_bundle.os.environ, {}, clear=True),
+                self.assertRaisesRegex(
+                    SystemExit,
+                    "Unable to read backend package version",
+                ),
+            ):
                 runtime_bundle._install_from_published_version(
                     backend_root,
                     repo_root,
                     Path("/venv/python"),
                 )
 
-    def test_install_from_published_version_requires_relative_env_pin_file(self):
+    def test_install_from_published_version_requires_existing_env_version_file(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             backend_root = Path(temp_dir) / "orchestrator"
             repo_root = Path(temp_dir)
@@ -247,12 +260,12 @@ class TestRuntimeBundle(unittest.TestCase):
             with (
                 patch.dict(
                     runtime_bundle.os.environ,
-                    {"DEPLOYDASH_BACKEND_VERSION_FILE": "missing/orchestrator.version"},
-                    clear=False,
+                    {"DEPLOYDASH_BACKEND_VERSION_FILE": "missing/pinned.version"},
+                    clear=True,
                 ),
                 self.assertRaisesRegex(
                     SystemExit,
-                    "Pinned version file not found",
+                    "Backend version file not found",
                 ),
             ):
                 runtime_bundle._install_from_published_version(
@@ -266,7 +279,7 @@ class TestRuntimeBundle(unittest.TestCase):
             backend_root = Path(temp_dir) / "orchestrator"
             repo_root = Path(temp_dir)
             backend_root.mkdir()
-            version_file = repo_root / "custom" / "orchestrator.version"
+            version_file = repo_root / "custom" / "pinned.version"
             version_file.parent.mkdir()
             version_file.write_text("1.2.3\n", encoding="utf-8")
 
@@ -311,7 +324,7 @@ class TestRuntimeBundle(unittest.TestCase):
             backend_root = Path(temp_dir) / "orchestrator"
             repo_root = Path(temp_dir)
             backend_root.mkdir()
-            version_file = repo_root / "pins" / "orchestrator.version"
+            version_file = repo_root / "pins" / "pinned.version"
             version_file.parent.mkdir()
             version_file.write_text("4.5.6\n", encoding="utf-8")
 
@@ -324,7 +337,7 @@ class TestRuntimeBundle(unittest.TestCase):
             with (
                 patch.dict(
                     runtime_bundle.os.environ,
-                    {"DEPLOYDASH_BACKEND_VERSION_FILE": "pins/orchestrator.version"},
+                    {"DEPLOYDASH_BACKEND_VERSION_FILE": "pins/pinned.version"},
                     clear=False,
                 ),
                 patch.object(
@@ -342,13 +355,15 @@ class TestRuntimeBundle(unittest.TestCase):
             self.assertTrue(result)
             self.assertIn("orchestrator==4.5.6", recorded_commands[0])
 
-    def test_install_from_published_version_falls_back_to_repo_root_version_file(self):
+    def test_install_from_published_version_falls_back_to_pyproject_version(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             backend_root = Path(temp_dir) / "orchestrator"
             repo_root = Path(temp_dir)
             backend_root.mkdir()
-            version_file = repo_root / "orchestrator.version"
-            version_file.write_text("2.3.4\n", encoding="utf-8")
+            (backend_root / "pyproject.toml").write_text(
+                '[project]\nname = "orchestrator"\nversion = "2.3.4"\n',
+                encoding="utf-8",
+            )
 
             recorded_commands: list[list[str]] = []
 
@@ -387,9 +402,10 @@ class TestRuntimeBundle(unittest.TestCase):
             backend_root = Path(temp_dir) / "orchestrator"
             repo_root = Path(temp_dir)
             backend_root.mkdir()
-            version_file = repo_root / "ui" / "orchestrator.version"
-            version_file.parent.mkdir()
-            version_file.write_text("0.0.7\n", encoding="utf-8")
+            (backend_root / "pyproject.toml").write_text(
+                '[project]\nname = "orchestrator"\nversion = "0.0.7"\n',
+                encoding="utf-8",
+            )
 
             recorded_commands: list[list[str]] = []
 
@@ -439,9 +455,10 @@ class TestRuntimeBundle(unittest.TestCase):
             backend_root = Path(temp_dir) / "orchestrator"
             repo_root = Path(temp_dir)
             backend_root.mkdir()
-            version_file = repo_root / "ui" / "orchestrator.version"
-            version_file.parent.mkdir()
-            version_file.write_text("0.0.7\n", encoding="utf-8")
+            (backend_root / "pyproject.toml").write_text(
+                '[project]\nname = "orchestrator"\nversion = "0.0.7"\n',
+                encoding="utf-8",
+            )
 
             def fake_run(command: list[str], cwd: Path):
                 self.assertEqual(

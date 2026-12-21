@@ -145,7 +145,7 @@ function Invoke-DeployDashWindowsStoreBuild {
       $contractArguments = @(
         "flutter-build-args",
         "--app-dir", $AppDir,
-        "--default-to-pubspec"
+        "--default-to-repo-version"
       )
       if (-not [string]::IsNullOrWhiteSpace(
           $env:DEPLOYDASH_DART_DEFINES_FILE
