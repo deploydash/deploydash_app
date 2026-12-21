@@ -545,7 +545,7 @@ grep -q "DEPLOYDASH_MACOS_SIGN_CERT_P12_BASE64" \
   "${GIT_ROOT}/.github/workflows/desktop-direct-builds.yml"
 grep -q "DEPLOYDASH_APPLE_APP_PASSWORD" \
   "${GIT_ROOT}/.github/workflows/desktop-direct-builds.yml"
-grep -q "DEPLOYDASH_ORCHESTRATOR_VERSION_FILE" "${GIT_ROOT}/.github/workflows/backend-engine.yml"
+grep -q 'orchestrator/pyproject.toml' "${GIT_ROOT}/.github/workflows/backend-engine.yml"
 test -f "${GIT_ROOT}/.github/actions/setup-flutter/action.yml"
 # Pin assertions are scoped to their owning input block: a bare grep would
 # also pass if the two pins were swapped or duplicated elsewhere.
