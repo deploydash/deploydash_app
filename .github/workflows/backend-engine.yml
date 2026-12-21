@@ -24,12 +24,19 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v7
 
-      - name: Validate pinned backend version file
+      - name: Validate backend package version
         shell: bash
         run: |
-          ORCHESTRATOR_VERSION_FILE="${DEPLOYDASH_ORCHESTRATOR_VERSION_FILE:-ui/orchestrator.version}"
-          test -s "${ORCHESTRATOR_VERSION_FILE}"
-          cat "${ORCHESTRATOR_VERSION_FILE}"
+          python3 - <<'PY'
+          import re
+          import tomllib
+          from pathlib import Path
+
+          with Path("orchestrator/pyproject.toml").open("rb") as handle:
+              version = tomllib.load(handle)["project"]["version"]
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z]+)*", version), version
+          print(f"Backend package version: {version}")
+          PY
 
       - name: Build orchestrator wheel
         working-directory: orchestrator
